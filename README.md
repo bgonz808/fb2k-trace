@@ -17,9 +17,31 @@ administrator once; everything after runs as the user, with no prompt on the scr
     path (`umdh-enable.cmd`); `heapflags.ps1` shows whether a process collects them;
   - private-network firewall rules for the sandbox copies (they never prompt).
 - `analyze/` - reading traces as streams, never writing them out as text:
-  - `trace_stacks.py` - who commits memory, gives it back and touches it first, by call
-    stack, in one process: `xperf -i x.etl -quiet -a dumper | python trace_stacks.py --pid N
-    --dll ours.dll` (our frames named from the PDB beside the DLL with llvm-symbolizer).
+  - `FbTrace/` (C#, .NET 8, on TraceProcessing - WPA's engine as a library) - the standard:
+    who commits memory, gives it back and touches it first, by call stack, in one process, with
+    ours apart from everything else: `dotnet FbTrace.dll x.etl <pid> <folder with our DLLs and
+    PDBs> [--no-ms-symbols]`. Function names: Microsoft's images from Microsoft's public symbol
+    server - only those this process's stacks pass through, and never an image not made by
+    Microsoft (ours and other plugins' names stay on this machine); each PDB transcoded once to
+    a compact symcache and deleted, the cache under 2 GB in
+    `%LOCALAPPDATA%\foo_out_chromecast-dev\symbols`, its size reported every run. Ours: from the
+    PDB beside each DLL (llvm-symbolizer). foobar2000 and other vendors' modules: module+offset.
+    First touches under the kernel's ETW writer (`ntoskrnl!Etwp*`) are the recorder's own
+    memory buffers, zeroed as events fill them on whichever thread writes the event - ours write
+    many. They are counted apart, not as anyone's churn (one trace: 28.9 MB of 142.3 MB, 23 MB
+    of it on our threads). Telling them apart needs Microsoft's symbols.
+  - `trace_stacks.py` - the same questions from xperf's text, streamed: `xperf -i x.etl -quiet
+    -a dumper -stacktimeshifting | python trace_stacks.py --pid N --dll ours.dll`. A
+    cross-check only: it needs no .NET, but it is ~15x slower, names no module in a WPR trace
+    (`?+0x...`), and without `-stacktimeshifting` a third of the faults lose their user-mode
+    stack half (measured: with it, every stack matches FbTrace's to the fault).
+
+  The measures differ, and each is said by name: FbTrace follows each committed byte's lifetime
+  (one call later freed in parts is several *pieces*; "given back" is only bytes that were
+  committed), while xperf counts *calls*, each free with its whole range - reserved-only parts
+  included. On one trace (528 MB, 2026-12-04): first touches identical (142.3 MB, 36,424
+  faults), committed within 0.2 %, given back 355 MB (FbTrace) against 452 MB (xperf: 96 MB of
+  it never committed).
 
 ## A trace, from a script
 
@@ -31,20 +53,20 @@ always - complete, size limit reached (the newest part kept), events lost, refus
 failed.
 
 Limits, held by the task itself: 5-120 s (the task is stopped after 5 minutes); 1 GB in all;
-it starts only with the trace's size plus 8 GB free on the disk and its buffers plus 4 GB of
-memory free; traces older than a day go, at most one is kept from before; none within 2
+it starts only with the trace's peak on disk plus 8 GB free (WPR's stop writes each
+collector's buffers to its own file, then merges them: twice the trace for ~30 s, then deleted)
+and its buffers plus 4 GB of memory free; traces older than a day go, at most one is kept from before; none within 2
 minutes of the last. Delete a trace once it is summarized.
 
 ## The plan (agreed 2026-12-04)
 
-1. Now: xperf, piped. Record in memory and write once at the stop (WPR memory mode: the
-   trace written once, with the images' identities, so every module's functions can be
-   named - to be verified before adopting); let xperf join each stack's kernel and user
-   halves (`dumper -stacktimeshifting`); a stateful pre-filter before Python; time slices
-   decoded in parallel. Target: seconds per GB.
-2. When that is outgrown - windows set by our own events (per skip), wait chains, routine
-   comparisons of two traces, or decoding still too slow: a C# (.NET 8) tool on
-   TraceProcessing (WPA's engine as a library), here.
+1. xperf, piped - done, and outgrown: its dumper reads the whole trace whatever the range
+   (~3-4 min a GB, measured). Recording settled on WPR memory mode (verified 2026-12-04):
+   nothing written while recording, the images' identities kept (Microsoft's frames named),
+   one trace left at the stop.
+2. Now: `FbTrace` on TraceProcessing - 528 MB decoded in 11 s against the pipe's 232 s, with
+   every frame of Windows named. Next for it: windows set by our own events (per skip), wait
+   chains, routine comparisons of two traces.
 3. C++ or Rust only for a need that forces them (analysis live inside a component, no
    managed runtime).
 

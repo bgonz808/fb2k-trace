@@ -1,50 +1,103 @@
-﻿// fb2k-trace's analyzer, stage 2 (TraceProcessing). First question: who commits memory, gives it
-// back, and touches pages first, by call stack, in one process - with our modules apart from
-// everything else.
+﻿// fb2k-trace's analyzer, stage 2 (TraceProcessing): who commits memory, gives it back, and
+// touches pages first, by call stack, in one process - with our modules apart from everything else.
 //
-//   FbTrace <trace.etl> <pid> [folder with our DLLs and their PDBs]
+//   FbTrace <trace.etl> <pid> [folder with our DLLs and their PDBs] [--no-ms-symbols]
 //
-// Function names: from the trace's symbol data when it has it (recorded with the images'
-// identities - WPR); otherwise our modules' frames are named from the PDB beside each DLL in the
-// folder (llvm-symbolizer), and everything else stays module+offset.
+// Function names, when the trace carries the images' identities (WPR records them):
+// - Microsoft's own images: from Microsoft's public symbol server - only those this process's
+//   stacks pass through, and only images made by Microsoft: never ours, foobar2000's or another
+//   plugin's (their names stay on this machine; excludedImages matches file names - tested). Each PDB is transcoded once into a compact symcache and the PDB is then deleted; the
+//   cache (%LOCALAPPDATA%\foo_out_chromecast-dev\symbols) is kept under 2 GB, oldest out first.
+// - ours: from the PDB beside each DLL in the folder (llvm-symbolizer).
+// - everything else (foobar2000, other plugins, drivers): module+offset.
+// First touches (pages Windows zeroes at a first access) are counted from the raw page-fault
+// events with their stacks: the reference set would need WPR's file mode (a copy on disk).
 using System.Diagnostics;
 using Microsoft.Windows.EventTracing;
+using Microsoft.Windows.EventTracing.Events;
 using Microsoft.Windows.EventTracing.Memory;
+using Microsoft.Windows.EventTracing.Processes;
 using Microsoft.Windows.EventTracing.Symbols;
 
 if (args.Length < 2)
 {
-    Console.Error.WriteLine("usage: FbTrace <trace.etl> <pid> [folder with our DLLs and PDBs]");
+    Console.Error.WriteLine("usage: FbTrace <trace.etl> <pid> [folder with our DLLs and PDBs] [--no-ms-symbols]");
     return 2;
 }
 var path = args[0];
 var pid = int.Parse(args[1]);
-var ourFolder = args.Length > 2 ? args[2] : null;
+var ourFolder = args.Length > 2 && !args[2].StartsWith("--") ? args[2] : null;
+var msSymbols = !args.Contains("--no-ms-symbols");
 var ours = ourFolder != null
     ? Directory.GetFiles(ourFolder, "*.dll").ToDictionary(f => Path.GetFileName(f), f => f, StringComparer.OrdinalIgnoreCase)
     : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 var generic = new[] { "ntoskrnl", "ntdll", "kernelbase", "kernel32", "ucrtbase", "vcruntime140", "msvcp140", "hal" };
+var cacheRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                             "foo_out_chromecast-dev", "symbols");
+var downloads = Path.Combine(cacheRoot, "downloads");  // PDBs, only until transcoded
+var symcache = Path.Combine(cacheRoot, "symcache");
+const long CacheMost = 2L << 30;
 
 var clock = Stopwatch.StartNew();
 using var trace = TraceProcessor.Create(path, new TraceProcessorSettings { AllowLostEvents = true });
 var commits = trace.UseCommitData();
-var references = trace.UseReferenceSetData();
 var symbols = trace.UseSymbols();
+var processes = trace.UseProcesses();
+var classic = trace.UseClassicEvents();
 trace.Process();
 var processed = clock.Elapsed.TotalSeconds;
+
+var target = processes.Result.Processes.FirstOrDefault(p => p.Id == pid);
+var lifetimes = commits.Result.CommitLifetimes.Where(c => c.Process?.Id == pid).ToList();
+var pageFault = new Guid("3d6fa8d3-fe05-11d0-9dda-00c04fd7ba7c");
+var faults = classic.Result.Events.Where(e => e.ProviderId == pageFault && (e.ProcessId == pid || e.Process?.Id == pid)).ToList();
 var named = false;
-if (ourFolder != null)
+if (msSymbols)
 {
+    // Looked up: only Microsoft's images that this process's stacks pass through. Every other
+    // image - not Microsoft's (any image of that name), or not in these stacks - is left out.
+    var stacks = lifetimes.SelectMany(c => new[] { c.CommitEvent?.Stack, c.DecommitEvent?.Stack }).Concat(faults.Select(e => e.Stack));
+    var used = stacks.Where(st => st != null).SelectMany(st => st!.Frames).Select(f => f.Image).Where(i => i != null)
+        .Select(i => i!.FileName).Where(n => !string.IsNullOrEmpty(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var images = processes.Result.Processes.SelectMany(p => p.Images).Where(i => !string.IsNullOrEmpty(i.FileName)).ToList();
+    var notMicrosofts = images.Where(i => !Microsofts(i)).Select(i => i.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var wanted = used.Where(n => !notMicrosofts.Contains(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var others = images.Select(i => i.FileName).Where(n => !wanted.Contains(n)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     try
     {
-        await symbols.Result.LoadSymbolsAsync(new SymCachePath(Path.Combine(Path.GetTempPath(), "fb2k-trace-symcache")),
-                                              new RawSymbolPath(ourFolder));
+        Directory.CreateDirectory(symcache);
+        var loading = Stopwatch.StartNew();
+        object? last = null;
+        await symbols.Result.LoadSymbolsAsync(new SymCachePath(symcache),
+                                              new RawSymbolPath($"srv*{downloads}*https://msdl.microsoft.com/download/symbols"),
+                                              new Progress<SymbolLoadingProgress>(p => last = p),
+                                              target != null ? new[] { target.ImageName } : null, others);
         named = true;
+        var fetched = Directory.Exists(downloads)
+            ? Directory.GetDirectories(downloads).Select(Path.GetFileName).Where(n => n != null && n.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)).ToList()
+            : new List<string?>();
+        Console.WriteLine($"(Microsoft symbols for {target?.ImageName ?? "every process"}: {loading.Elapsed.TotalSeconds:F1} s; " +
+                          $"{wanted.Count} Microsoft images in these stacks looked up, {others.Length} others left out; fetched now: {(fetched.Count == 0 ? "none" : string.Join(" ", fetched))})");
+        if (last != null)
+            Console.WriteLine("(lookup: " + string.Join(", ", last.GetType().GetProperties().Select(p => $"{p.Name} {p.GetValue(last)}")) + ")");
     }
     catch (InvalidOperationException)
     {
-        Console.WriteLine("(no symbol data in this trace - recorded without the images' identities: our frames named from our PDBs)");
+        Console.WriteLine("(no symbol data in this trace - recorded without the images' identities: only our frames named, from our PDBs)");
     }
+}
+
+// Made by Microsoft: by the image's version resource, or (without one) by living in Windows and
+// not in the driver store (vendors' drivers live there).
+static bool Microsofts(IImage image)
+{
+    string? maker = null;
+    try { maker = image.CompanyName; } catch (InvalidOperationException) { }
+    if (!string.IsNullOrEmpty(maker)) return maker.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase);
+    var where = image.Path ?? "";
+    var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+    return where.StartsWith(windows, StringComparison.OrdinalIgnoreCase) &&
+           !where.Contains(@"\DriverStore\", StringComparison.OrdinalIgnoreCase);
 }
 
 // A stack as the frames outside the allocators: (module, offset, name if the trace named it).
@@ -81,7 +134,7 @@ string Show(List<(string module, long offset, string? function)> frames) => fram
     : string.Join(" <- ", frames.Select(f => f.function != null ? $"{f.module}!{f.function}"
                                            : names.TryGetValue((f.module, f.offset), out var n) ? $"{f.module}!{n}" : $"{f.module}+0x{f.offset:x}"));
 
-void Top(string title, List<(List<(string module, long offset, string? function)> frames, long bytes)> items)
+void Top(string title, string unit, List<(List<(string module, long offset, string? function)> frames, long bytes)> items)
 {
     var groups = items.GroupBy(i => string.Join("|", i.frames.Select(f => $"{f.module}+{f.offset}")))
         .Select(g => (frames: g.First().frames, bytes: g.Sum(i => i.bytes), count: g.Count()))
@@ -89,27 +142,59 @@ void Top(string title, List<(List<(string module, long offset, string? function)
     NameOurs(groups.Take(12).Select(g => g.frames));
     var oursBytes = groups.Where(g => g.frames.Any(f => ours.ContainsKey(f.module))).Sum(g => g.bytes);
     var total = groups.Sum(g => g.bytes);
-    Console.WriteLine($"== {title}: {total / 1048576.0:F1} MB in {groups.Sum(g => g.count)} events - ours {oursBytes / 1048576.0:F1} MB, everything else {(total - oursBytes) / 1048576.0:F1} MB");
+    Console.WriteLine($"== {title}: {total / 1048576.0:F1} MB in {groups.Sum(g => g.count)} {unit} - ours {oursBytes / 1048576.0:F1} MB, everything else {(total - oursBytes) / 1048576.0:F1} MB");
     foreach (var (frames, bytes, count) in groups.Take(12))
     {
         Console.WriteLine($"{bytes / 1048576.0,8:F1} MB {count,7}  {Show(frames)}");
     }
 }
 
-var lifetimes = commits.Result.CommitLifetimes.Where(c => c.Process?.Id == pid).ToList();
-Top("committed", lifetimes.Where(c => c.CommitEvent != null).Select(c => (Frames(c.CommitEvent!.Stack), c.AddressRange.Size.Bytes)).ToList());
-Top("given back", lifetimes.Where(c => c.DecommitEvent != null).Select(c => (Frames(c.DecommitEvent!.Stack), c.AddressRange.Size.Bytes)).ToList());
-var pages = references.Result.Intervals.SelectMany(i => i.PageAccesses).Where(p => p.ImpactedProcess?.Id == pid).ToList();
-if (pages.Count > 0)
-{
-    Top("pages accessed", pages.Select(p => (Frames(p.AccessingStack), 4096L)).ToList());
-}
-else
-{
-    Console.WriteLine("(no page accesses: the trace was recorded without the reference set - kernel flag REFSET)");
-}
+// Lifetimes: each committed byte from its commit to its decommit, so one call later freed in parts
+// is several pieces, and "given back" counts only bytes that were committed (xperf counts each free
+// call's whole range, reserved-only parts included).
+Top("committed", "pieces", lifetimes.Where(c => c.CommitEvent != null).Select(c => (Frames(c.CommitEvent!.Stack), c.AddressRange.Size.Bytes)).ToList());
+Top("given back", "pieces", lifetimes.Where(c => c.DecommitEvent != null).Select(c => (Frames(c.DecommitEvent!.Stack), c.AddressRange.Size.Bytes)).ToList());
+
+Console.WriteLine("page-fault events by kind (id): " + string.Join(", ", faults.GroupBy(e => e.Id).OrderByDescending(g => g.Count())
+    .Select(g => $"#{g.Key}{(string.IsNullOrEmpty(g.First().Name) ? "" : " " + g.First().Name)} {g.Count()} ({g.Count(e => e.Stack == null)} without a stack)")));
+// The recorder's own memory buffers are zeroed as events fill them, on whichever thread writes
+// the event (ours write many): faults under the kernel's ETW writer are the trace's, not anyone's
+// churn. Told apart only with Microsoft's symbols (ntoskrnl's function names).
+bool Recorders(IClassicEvent e) => named && e.Stack != null && e.Stack.Frames.Any(f =>
+    (f.Image?.FileName?.StartsWith("ntoskrnl", StringComparison.OrdinalIgnoreCase) ?? false) &&
+    (f.Symbol?.FunctionName?.StartsWith("Etwp", StringComparison.Ordinal) ?? false));
+var recorder = faults.Count(e => e.Id == 11 && Recorders(e));
+Console.WriteLine(named
+    ? $"(the recorder's own buffers, first touched as events were written: {recorder * 4096 / 1048576.0:F1} MB in {recorder} faults - left out below)"
+    : "(the recorder's own buffers are not told apart without Microsoft's symbols: they are in the figures below)");
+Top("first touched (demand-zero faults, 4 KB each)", "faults", faults.Where(e => e.Id == 11 && !Recorders(e)).Select(e => (Frames(e.Stack), 4096L)).ToList());
 Console.WriteLine($"processed in {processed:F1} s; all in {clock.Elapsed.TotalSeconds:F1} s");
+
+// The PDBs were transcoded: only the symcache is kept, and kept under its cap.
+if (Directory.Exists(downloads))
+{
+    try { Directory.Delete(downloads, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+}
+if (Directory.Exists(cacheRoot))
+{
+    Console.WriteLine($"(symbol cache: {Trim(cacheRoot, CacheMost) / 1048576.0:F0} MB of {CacheMost >> 20})");
+}
 return 0;
+
+// The cache kept to `most` bytes: the files used longest ago go first. What it holds after.
+static long Trim(string root, long most)
+{
+    var files = new DirectoryInfo(root).EnumerateFiles("*", SearchOption.AllDirectories)
+        .OrderBy(f => f.LastAccessTimeUtc > f.LastWriteTimeUtc ? f.LastAccessTimeUtc : f.LastWriteTimeUtc).ToList();
+    var total = files.Sum(f => f.Length);
+    foreach (var file in files)
+    {
+        if (total <= most) break;
+        var size = file.Length;
+        try { file.Delete(); total -= size; } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+    return total;
+}
 
 // Our DLL's offsets -> function names, from the PDB beside it (llvm-symbolizer).
 static List<string> Symbolize(string dll, List<long> offsets)

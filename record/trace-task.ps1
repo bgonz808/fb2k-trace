@@ -12,8 +12,9 @@
 # Anything else is refused. Limits, all held here:
 #   time      5-120 s (the task itself is stopped after 5 minutes)
 #   size      1 GB in all, circular files: the newest kept if a trace outgrows it - and said so
-#   headroom  starts only with the trace's size plus 8 GB free on the disk, and its buffers
-#             plus 4 GB of memory free
+#   headroom  starts only with the trace's peak on disk plus 8 GB free (WPR: twice its buffers -
+#             the stop's per-collector files, then the merged one), and its buffers plus 4 GB of
+#             memory free
 #   count     traces older than a day are deleted, and at most one is kept from before
 #   spacing   none within 2 minutes of the last one started
 param()
@@ -83,7 +84,10 @@ try {
   if ($runs.Count -ge 2) { $runs[0..($runs.Count - 2)] | ForEach-Object { $_.Group | Remove-Item } }
   $drive = Get-PSDrive -Name ((Get-Item -LiteralPath $out).PSDrive.Name)
   $freeGb = $drive.Free / 1GB
-  if ($freeGb -lt ($capMb / 1024) + $reserveGb) { Write-Result ('refused: {0:F1} GB free on {1}:, needs {2:F1} (the trace {3} MB and {4} GB kept free)' -f $freeGb, $drive.Name, (($capMb / 1024) + $reserveGb), $capMb, $reserveGb); exit 3 }
+  # WPR's stop writes each collector's buffers to its own file, then merges them into one: twice
+  # the trace at its peak (measured 2026-12-04: a 528 MB trace with 548 MB of those files), deleted after.
+  $peakMb = if ($wprProfiles.ContainsKey($profileName)) { 2 * $wprBuffersMb } else { $capMb }
+  if ($freeGb -lt ($peakMb / 1024) + $reserveGb) { Write-Result ('refused: {0:F1} GB free on {1}:, needs {2:F1} (the trace at its peak {3} MB and {4} GB kept free)' -f $freeGb, $drive.Name, (($peakMb / 1024) + $reserveGb), $peakMb, $reserveGb); exit 3 }
   $memoryGb = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
   $buffersMb = if ($wprProfiles.ContainsKey($profileName)) { $wprBuffersMb } else { 512 }
   if ($memoryGb -lt ($buffersMb / 1024) + $memoryReserveGb) { Write-Result ('refused: {0:F1} GB of memory free, needs {1:F1}' -f $memoryGb, (($buffersMb / 1024) + $memoryReserveGb)); exit 3 }
