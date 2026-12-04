@@ -2,3 +2,5 @@ __pycache__/
 *.etl
 *.etl.*
 out/
+bin/
+obj/
