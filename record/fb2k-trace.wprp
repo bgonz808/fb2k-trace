@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  fb2k-trace's recording profiles for WPR: memory mode (nothing written while it records; one
+  file at the stop, with the images' identities, so every module's functions can be named) and
+  bounded buffers (the built-in profiles reserve 2-3.3 GB of memory: 768 MB kernel + 128 MB
+  events here, under trace-task.ps1's 1 GB). Each records our components' own events too
+  (foo_out_chromecast's provider), so analyses can cut windows by them (a skip, a stream).
+  Keywords and stacks are those of WPR's built-in VirtualAllocation, CPU and GPU profiles
+  (wpr -profiledetails <name>). The reference set needs file mode in WPR - a merge, a second
+  copy - so page accesses come from the fault events and their stacks instead.
+  Check without recording: wpr -profiledetails fb2k-trace.wprp!Faults
+-->
+<WindowsPerformanceRecorder Version="1.0" Author="fb2k-trace" Comments="Bounded memory-mode profiles for foobar2000 component work">
+  <Profiles>
+    <SystemCollector Id="Kernel" Name="NT Kernel Logger">
+      <BufferSize Value="1024"/>
+      <Buffers Value="768"/>
+    </SystemCollector>
+    <EventCollector Id="Events" Name="fb2k-trace events">
+      <BufferSize Value="1024"/>
+      <Buffers Value="128"/>
+    </EventCollector>
+
+    <SystemProvider Id="FaultsKernel">
+      <Keywords>
+        <Keyword Value="ProcessThread"/>
+        <Keyword Value="Loader"/>
+        <Keyword Value="CpuConfig"/>
+        <Keyword Value="MemoryInfo"/>
+        <Keyword Value="VirtualAllocation"/>
+        <Keyword Value="AllFaults"/>
+        <Keyword Value="HardFaults"/>
+      </Keywords>
+      <Stacks>
+        <Stack Value="VirtualAllocation"/>
+        <Stack Value="VirtualFree"/>
+        <Stack Value="PagefaultDemandZero"/>
+        <Stack Value="PagefaultTransition"/>
+        <Stack Value="PagefaultHard"/>
+      </Stacks>
+    </SystemProvider>
+    <SystemProvider Id="CpuKernel">
+      <Keywords>
+        <Keyword Value="ProcessThread"/>
+        <Keyword Value="Loader"/>
+        <Keyword Value="CpuConfig"/>
+        <Keyword Value="CSwitch"/>
+        <Keyword Value="ReadyThread"/>
+        <Keyword Value="SampledProfile"/>
+        <Keyword Value="ThreadPriority"/>
+      </Keywords>
+      <Stacks>
+        <Stack Value="CSwitch"/>
+        <Stack Value="ReadyThread"/>
+        <Stack Value="SampledProfile"/>
+      </Stacks>
+    </SystemProvider>
+    <SystemProvider Id="GpuKernel">
+      <Keywords>
+        <Keyword Value="ProcessThread"/>
+        <Keyword Value="Loader"/>
+        <Keyword Value="CpuConfig"/>
+        <Keyword Value="CSwitch"/>
+        <Keyword Value="ReadyThread"/>
+      </Keywords>
+    </SystemProvider>
+
+    <EventProvider Id="Ours" Name="8dc9c1ef-3e87-4413-abb3-718295454a3a"/>
+    <EventProvider Id="DxgKrnl" Name="Microsoft-Windows-DxgKrnl">
+      <Keywords>
+        <Keyword Value="0x1"/>
+      </Keywords>
+    </EventProvider>
+
+    <Profile Id="Faults.Verbose.Memory" Name="Faults" Description="Commits, decommits and page faults with stacks" LoggingMode="Memory" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="Kernel">
+          <SystemProviderId Value="FaultsKernel"/>
+        </SystemCollectorId>
+        <EventCollectorId Value="Events">
+          <EventProviders>
+            <EventProviderId Value="Ours"/>
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+    <Profile Id="Cpu.Verbose.Memory" Name="Cpu" Description="Processor samples, context switches and ready threads with stacks" LoggingMode="Memory" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="Kernel">
+          <SystemProviderId Value="CpuKernel"/>
+        </SystemCollectorId>
+        <EventCollectorId Value="Events">
+          <EventProviders>
+            <EventProviderId Value="Ours"/>
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+    <Profile Id="Gpu.Verbose.Memory" Name="Gpu" Description="The graphics kernel's queue, switches, and our events" LoggingMode="Memory" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="Kernel">
+          <SystemProviderId Value="GpuKernel"/>
+        </SystemCollectorId>
+        <EventCollectorId Value="Events">
+          <EventProviders>
+            <EventProviderId Value="Ours"/>
+            <EventProviderId Value="DxgKrnl"/>
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>

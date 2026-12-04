@@ -6,7 +6,8 @@
 #   2. C:\ProgramData\foo_out_chromecast-dev: only administrators and SYSTEM may write; the
 #      trace script and its settings in trace\; traces and results in trace\out\, which this
 #      user alone may read and delete
-#   3. the scheduled task "foo_out_chromecast trace": trace\trace-task.ps1 as SYSTEM, on
+#   3. the scheduled task "foo_out_chromecast trace": trace\trace-task.ps1 (and the WPR
+#      profiles it records cpu, faults and gpu with: fb2k-trace.wprp) as SYSTEM, on
 #      demand only, runnable by this user without a prompt, stopped after 5 minutes
 #   4. the firewall: both copies' stream servers allowed on private networks only (so they
 #      never ask), and no rule left for a sandbox somewhere it no longer is
@@ -42,6 +43,9 @@ if ($LASTEXITCODE -ne 0) { throw "icacls failed on $base" }
 & icacls.exe $out /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${user}:(OI)(CI)(RX,D)" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "icacls failed on $out" }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'trace-task.ps1') -Destination (Join-Path $root 'trace-task.ps1') -Force
+# The recording profiles (WPR, memory mode, bounded) beside it: the task never reads one from a
+# place users can write.
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fb2k-trace.wprp') -Destination (Join-Path $root 'fb2k-trace.wprp') -Force
 $request = Join-Path $env:LOCALAPPDATA 'foo_out_chromecast-dev\trace-request.txt'
 Set-Content -LiteralPath (Join-Path $root 'settings.txt') -Value @("request=$request", "sandbox=$Sandbox",
                                                                     "sandbox_umdh=$UmdhCopy", "out=$out")
@@ -84,7 +88,8 @@ Register-ScheduledTask -TaskName 'foo_out_chromecast trace' -Xml $xml -Force | O
 # 4. the firewall (only rules for a program named ...\fb2k-helper\ or ...\fb2k-umdh\foobar2000.exe are touched)
 $rule = 'foobar2000 sandbox (foo_out_chromecast tests)'
 Get-NetFirewallApplicationFilter |
-  Where-Object { $_.Program -like '*\fb2k-helper\foobar2000.exe' -or $_.Program -like '*\fb2k-umdh\foobar2000.exe' } |
+  Where-Object { $_.Program -like '*\fb2k-helper\foobar2000.exe' -or $_.Program -like '*\fb2k-umdh\foobar2000.exe' -or
+                 $_.Program -like '*\fb2k-probe\foobar2000.exe' } |
   Get-NetFirewallRule | Remove-NetFirewallRule
 foreach ($program in @($Sandbox, $UmdhCopy)) {
   New-NetFirewallRule -DisplayName $rule -Direction Inbound -Program $program -Action Allow -Profile Private | Out-Null

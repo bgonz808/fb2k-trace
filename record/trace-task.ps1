@@ -26,6 +26,10 @@ foreach ($line in Get-Content -LiteralPath (Join-Path $here 'settings.txt')) {
 }
 $out = $settings['out']
 $xperf = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Windows Performance Toolkit\xperf.exe'
+$wpr = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Windows Performance Toolkit\wpr.exe'
+$wprp = Join-Path $here 'fb2k-trace.wprp'  # (copied here by dev-setup: never read from a user-writable place)
+$wprProfiles = @{ cpu = 'Cpu'; faults = 'Faults'; gpu = 'Gpu' }
+$wprBuffersMb = 896  # its profiles: 768 MB kernel + 128 MB events
 $capMb = 1024
 $reserveGb = 8
 $memoryReserveGb = 4
@@ -43,7 +47,8 @@ function Stop-Ours {
   # Only sessions this task started (a run stopped before its end leaves the marker).
   if (Test-Path -LiteralPath $marker) {
     foreach ($session in (Get-Content -LiteralPath $marker)) {
-      if ($session -eq 'kernel') { & $xperf -stop 2>$null | Out-Null } elseif ($session) { & $xperf -stop $session 2>$null | Out-Null }
+      if ($session -eq 'wpr') { & $wpr -cancel 2>$null | Out-Null }
+      elseif ($session -eq 'kernel') { & $xperf -stop 2>$null | Out-Null } elseif ($session) { & $xperf -stop $session 2>$null | Out-Null }
     }
     Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
   }
@@ -80,13 +85,49 @@ try {
   $freeGb = $drive.Free / 1GB
   if ($freeGb -lt ($capMb / 1024) + $reserveGb) { Write-Result ('refused: {0:F1} GB free on {1}:, needs {2:F1} (the trace {3} MB and {4} GB kept free)' -f $freeGb, $drive.Name, (($capMb / 1024) + $reserveGb), $capMb, $reserveGb); exit 3 }
   $memoryGb = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
-  $buffersMb = 512
+  $buffersMb = if ($wprProfiles.ContainsKey($profileName)) { $wprBuffersMb } else { 512 }
   if ($memoryGb -lt ($buffersMb / 1024) + $memoryReserveGb) { Write-Result ('refused: {0:F1} GB of memory free, needs {1:F1}' -f $memoryGb, (($buffersMb / 1024) + $memoryReserveGb)); exit 3 }
   $started = Join-Path $out 'last-started.txt'
   if ((Test-Path -LiteralPath $started) -and ((Get-Item -LiteralPath $started).LastWriteTime -gt (Get-Date).AddMinutes(-2))) { Write-Result 'refused: a trace started less than 2 minutes ago'; exit 5 }
   Set-Content -LiteralPath $started -Value (Get-Date -Format 's')
 
-  # ---- the sessions: (name, file, cap MB, arguments)
+  # ---- WPR: memory mode, nothing written while it records; one file at the stop. Any other
+  # trace file that appears meanwhile (ours, or in Windows' temp folders) is a copy: watched
+  # five times a second, and the result says so.
+  if ($wprProfiles.ContainsKey($profileName)) {
+    $file = Join-Path $out "$stamp-$profileName.etl"
+    Set-Content -LiteralPath $marker -Value 'wpr'
+    & $wpr -start "$wprp!$($wprProfiles[$profileName])" | Out-Null
+    if ($LASTEXITCODE -ne 0) { Stop-Ours; Write-Result "refused: WPR would not start (exit $LASTEXITCODE; another trace running?)"; exit 4 }
+    $began = Get-Date
+    Start-Sleep -Seconds $seconds
+    $watched = @($out, (Join-Path $env:SystemRoot 'Temp'), (Join-Path $env:SystemRoot 'SystemTemp'), $env:TEMP) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+    $before = @{}
+    foreach ($folder in $watched) { Get-ChildItem -LiteralPath $folder -Filter '*.etl*' -File -ErrorAction SilentlyContinue | ForEach-Object { $before[$_.FullName] = $true } }
+    $stopping = Start-Process -FilePath $wpr -ArgumentList @('-stop', "`"$file`"", '-skipPdbGen') -PassThru -WindowStyle Hidden
+    $peakOthers = 0.0
+    $seen = @{}
+    while (-not $stopping.HasExited) {
+      $others = 0.0
+      foreach ($folder in $watched) {
+        Get-ChildItem -LiteralPath $folder -Filter '*.etl*' -File -ErrorAction SilentlyContinue |
+          Where-Object { $_.FullName -ne $file -and -not $before.ContainsKey($_.FullName) } |
+          ForEach-Object { $others += $_.Length; $seen[$_.FullName] = $true }
+      }
+      $peakOthers = [Math]::Max($peakOthers, $others)
+      Start-Sleep -Milliseconds 200
+    }
+    Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+    $took = ((Get-Date) - $began).TotalSeconds
+    if ($stopping.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $file)) { Write-Result "failed: WPR's stop (exit $($stopping.ExitCode))"; exit 1 }
+    $size = (Get-Item -LiteralPath $file).Length / 1MB
+    $once = if ($seen.Count -eq 0) { 'written once' } else { ('other trace files during the stop: {0} at most {1:F0} MB ({2})' -f $seen.Count, ($peakOthers / 1MB), (($seen.Keys | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')) }
+    $state = if ($size -ge 0.95 * $wprBuffersMb) { 'size limit reached (memory buffers full: the newest kept)' } else { 'complete' }
+    Write-Result ('{0}: {1} {2:F0} s; {3} {4:F0} MB; WPR, {5}' -f $state, $profileName, $took, (Split-Path -Leaf $file), $size, $once)
+    exit 0
+  }
+
+  # ---- xperf (heap): the sessions: (name, file, cap MB, arguments)
   $kernelFile = Join-Path $out "$stamp-kernel.etl"
   $sessions = @()
   switch ($profileName) {
