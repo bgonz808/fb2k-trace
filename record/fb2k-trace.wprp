@@ -65,10 +65,33 @@
       </Keywords>
     </SystemProvider>
 
+    <!-- What stays: commits and frees, and threads made, each with its stack - no page faults
+         (the bulk of Faults), so a whole cast, its stop and the minutes after fit the buffers. -->
+    <SystemProvider Id="RetainedKernel">
+      <Keywords>
+        <Keyword Value="ProcessThread"/>
+        <Keyword Value="Loader"/>
+        <Keyword Value="CpuConfig"/>
+        <Keyword Value="VirtualAllocation"/>
+      </Keywords>
+      <Stacks>
+        <Stack Value="VirtualAllocation"/>
+        <Stack Value="VirtualFree"/>
+        <Stack Value="ThreadCreate"/>
+      </Stacks>
+    </SystemProvider>
+
     <EventProvider Id="Ours" Name="8dc9c1ef-3e87-4413-abb3-718295454a3a"/>
     <EventProvider Id="DxgKrnl" Name="Microsoft-Windows-DxgKrnl">
       <Keywords>
         <Keyword Value="0x1"/>
+      </Keywords>
+    </EventProvider>
+    <!-- The graphics kernel's allocations (Base, Resource, Memory), each with its stack: which GPU
+         memory is still held at the end, and who made it. -->
+    <EventProvider Id="DxgKrnlMemory" Name="Microsoft-Windows-DxgKrnl" Stack="true">
+      <Keywords>
+        <Keyword Value="0xC1"/>
       </Keywords>
     </EventProvider>
 
@@ -105,6 +128,19 @@
           <EventProviders>
             <EventProviderId Value="Ours"/>
             <EventProviderId Value="DxgKrnl"/>
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+    <Profile Id="Retained.Verbose.Memory" Name="Retained" Description="Commits, frees, threads made and GPU allocations with stacks: what stays, and who made it" LoggingMode="Memory" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="Kernel">
+          <SystemProviderId Value="RetainedKernel"/>
+        </SystemCollectorId>
+        <EventCollectorId Value="Events">
+          <EventProviders>
+            <EventProviderId Value="Ours"/>
+            <EventProviderId Value="DxgKrnlMemory"/>
           </EventProviders>
         </EventCollectorId>
       </Collectors>

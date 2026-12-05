@@ -7,7 +7,7 @@
 #      trace script and its settings in trace\; traces and results in trace\out\, which this
 #      user alone may read and delete
 #   3. the scheduled task "foo_out_chromecast trace": trace\trace-task.ps1 (and the WPR
-#      profiles it records cpu, faults and gpu with: fb2k-trace.wprp) as SYSTEM, on
+#      profiles it records cpu, faults, gpu and retained with: fb2k-trace.wprp) as SYSTEM, on
 #      demand only, runnable by this user without a prompt, stopped after 5 minutes
 #   4. the firewall: both copies' stream servers allowed on private networks only (so they
 #      never ask), and no rule left for a sandbox somewhere it no longer is

@@ -5,12 +5,15 @@
 #
 # Profiles: cpu (processor samples, switches, ready threads, with stacks), faults (page faults
 # and commits/decommits, with stacks: memory first touched, and commit churn), gpu (the
-# graphics kernel's queue and our events), heap (one process's heap, with stacks).
+# graphics kernel's queue and our events), heap (one process's heap, with stacks), retained
+# (commits, frees, threads made and GPU allocations, with stacks, no page faults: light enough
+# for a whole cast, its stop and what stays after it).
 #
-# The request (a user-writable file) is data, never code: profile = cpu | faults | gpu | heap,
-# seconds = a number, pid = a number (heap only, and only a process of the sandbox's own path).
-# Anything else is refused. Limits, all held here:
-#   time      5-120 s (the task itself is stopped after 5 minutes)
+# The request (a user-writable file) is data, never code: profile = cpu | faults | gpu | heap |
+# retained, seconds = a number, pid = a number (heap only, and only a process of the sandbox's
+# own path). Anything else is refused. Limits, all held here:
+#   time      5-120 s; retained up to 240 s (the task itself is stopped after 5 minutes, and
+#             WPR's stop takes ~30 s)
 #   size      1 GB in all, circular files: the newest kept if a trace outgrows it - and said so
 #   headroom  starts only with the trace's peak on disk plus 8 GB free (WPR: twice its buffers -
 #             the stop's per-collector files, then the merged one), and its buffers plus 4 GB of
@@ -29,7 +32,7 @@ $out = $settings['out']
 $xperf = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Windows Performance Toolkit\xperf.exe'
 $wpr = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Windows Performance Toolkit\wpr.exe'
 $wprp = Join-Path $here 'fb2k-trace.wprp'  # (copied here by dev-setup: never read from a user-writable place)
-$wprProfiles = @{ cpu = 'Cpu'; faults = 'Faults'; gpu = 'Gpu' }
+$wprProfiles = @{ cpu = 'Cpu'; faults = 'Faults'; gpu = 'Gpu'; retained = 'Retained' }
 $wprBuffersMb = 896  # its profiles: 768 MB kernel + 128 MB events
 $capMb = 1024
 $reserveGb = 8
@@ -66,10 +69,11 @@ try {
     }
   }
   $profileName = $request['profile']
-  if ($profileName -notin @('cpu', 'faults', 'gpu', 'heap')) { Write-Result "refused: profile '$profileName' (cpu, faults, gpu or heap)"; exit 2 }
+  if ($profileName -notin @('cpu', 'faults', 'gpu', 'heap', 'retained')) { Write-Result "refused: profile '$profileName' (cpu, faults, gpu, heap or retained)"; exit 2 }
   $seconds = 60
   if ($request['seconds'] -match '^\d{1,4}$') { $seconds = [int]$request['seconds'] }
-  $seconds = [Math]::Min([Math]::Max($seconds, 5), 120)
+  $mostSeconds = if ($profileName -eq 'retained') { 240 } else { 120 }
+  $seconds = [Math]::Min([Math]::Max($seconds, 5), $mostSeconds)
   $processId = 0
   if ($profileName -eq 'heap') {
     if ($request['pid'] -notmatch '^\d{1,7}$') { Write-Result 'refused: heap needs pid = the sandbox foobar2000'; exit 2 }
