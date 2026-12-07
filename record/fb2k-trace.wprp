@@ -82,10 +82,18 @@
     </SystemProvider>
 
     <EventProvider Id="Ours" Name="8dc9c1ef-3e87-4413-abb3-718295454a3a"/>
-    <EventProvider Id="DxgKrnl" Name="Microsoft-Windows-DxgKrnl">
+    <!-- The graphics kernel's scheduling (who had which engine when, who waited on whom): as
+         Windows' own GPU profile asks it (wpr -exportprofile GPU) - level 5, keywords 0x277, in
+         non-paged buffers (events logged from the driver's interrupt path are dropped without),
+         and the devices and contexts that exist at the start named. Until 2026-12-07 this asked
+         0x1 at the default level and recorded none of them. No stacks: timelines, not callers. -->
+    <EventProvider Id="DxgKrnl" Name="Microsoft-Windows-DxgKrnl" NonPagedMemory="true" Level="5">
       <Keywords>
-        <Keyword Value="0x1"/>
+        <Keyword Value="0x277"/>
       </Keywords>
+      <CaptureStateOnStart Timeout="30">
+        <Keyword Value="0x277"/>
+      </CaptureStateOnStart>
     </EventProvider>
     <!-- The graphics kernel's allocations (Base, Resource, Memory), each with its stack: which GPU
          memory is still held at the end, and who made it. -->
