@@ -147,17 +147,45 @@ must hold the **exact** DLL that ran (compare hashes) with its PDB, or our frame
   already awake.
 - **Never build during a measuring run.**
 
-## 7. Rules
+## 7. Symbols: whose names come from where
 
-- Microsoft's symbol server only for Microsoft-made images the process's stacks pass through
-  (`uv run fb2k-ms-modules --pid N` lists them); never ours, foobar2000's or another plugin's. The
-  symbol cache (`%LOCALAPPDATA%\foo_out_chromecast-dev\symbols`) stays under 2 GB.
+| Modules | Source | Kept in | Never |
+|---|---|---|---|
+| Microsoft's (ntdll, kernelbase, user32, win32u, combase, d3d11, dxgi, the kernel...) | Microsoft's public server (`https://msdl.microsoft.com/download/symbols`): only Microsoft-made images the process's stacks pass through | `%LOCALAPPDATA%\foo_out_chromecast-dev\symbols\symcache` (each PDB transcoded once, then deleted) | asked for any image that is not Microsoft's |
+| Ours (`foo_out_chromecast.dll`) | the PDB beside the **exact** DLL that ran (llvm-symbolizer); pass that folder to FbTrace | the build folder (e.g. `build\x64\src\component\Release`) | named from another build; sent anywhere |
+| foobar2000's (`foobar2000.exe`, `shared.dll`, its bundled components) | [foobar2000.org/PDB](https://www.foobar2000.org/PDB/), a folder per version: `PDB-x64-<date>.7z`, `PDB-ARM64EC-<date>.7z`, the unlabeled one probably x86 (`Mac.7z` is macOS). Older versions on request from its developer (contacting them is the user's call) | `%LOCALAPPDATA%\foo_out_chromecast-dev\symbols\foobar2000\<version>\<arch>\` | committed to this repo or passed on (no license is stated) |
+| Other plugins | none public: module+offset. A PDB an author shares privately is used like ours | local only | sent anywhere |
+
+- **Match before use:** a PDB's identity (GUID and age) must equal the one the trace recorded for
+  that module (WPR records the images' identities). A mismatch is reported and the PDB not used -
+  wrong names are worse than none. Versions drift: check the player's version
+  (`(Get-Item foobar2000.exe).VersionInfo.ProductVersion`); the sandbox and the user's player can
+  differ, and each needs its own folder.
+- **One source per lookup:** a symbol path is a fall-through list - a miss in a local folder asks the
+  next server, with the module's PDB name. Microsoft's server gets its own lookup with every
+  non-Microsoft image excluded; foobar2000's and ours are local-only lookups.
+- **Theirs is not ours:** foobar2000's named frames stay foobar2000's in every "ours apart" figure.
+  Never pass foobar2000's folder as the folder of our DLLs.
+- `uv run fb2k-ms-modules --pid N` lists which loaded modules are Microsoft's.
+- Never set `_NT_SYMBOL_PATH` globally: every debugger and profiler on the machine would then fetch
+  symbols for every module. FbTrace passes its path itself.
+- Unpack with Windows' own `tar -xf <archive>.7z` (its libarchive reads 7z).
+- The whole symbol folder stays under 2 GB (FbTrace trims it, oldest first).
+- **State (2026-12-07):** FbTrace names Microsoft's frames and ours. foobar2000's PDBs are not wired
+  in yet (planned: a local-only lookup, matched by identity) - until then its frames are
+  module+offset. Release builds ship no PDB and none are archived yet, so a trace of a *released*
+  build cannot name our frames: keep each release's PDBs (x86, x64, ARM64EC) privately, outside
+  the package (planned in BuildRelease).
+
+## 8. Rules
+
+- Symbols: section 7.
 - No full text dumps of traces: pipe and filter; no multi-GB files left behind.
 - No paths written out in this repo: `%LOCALAPPDATA%`, `%ProgramData%`, `%ProgramFiles%`, the PATH.
 - Traces and results stay on this machine; outward reports (to other plugins' authors) are the
   user's call.
 
-## 8. The report
+## 9. The report
 
 One block per state:
 
