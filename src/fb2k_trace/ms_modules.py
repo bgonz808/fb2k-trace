@@ -1,6 +1,6 @@
 """The modules a process has loaded that Microsoft made - for fetching their symbols only.
 
-    python ms_modules.py --pid N        one path a line
+    uv run fb2k-ms-modules --pid N        one path a line
 
 Microsoft's: the file's version resource names Microsoft as its maker; without one, it lives in
 Windows and not in the driver store (vendors' drivers live there). Only these go to Microsoft's
@@ -33,7 +33,7 @@ version.VerQueryValueW.argtypes = [
 ]
 
 
-def maker(path):
+def maker(path: str) -> str:
     size = version.GetFileVersionInfoSizeW(path, None)
     if not size:
         return ""
@@ -59,10 +59,13 @@ def maker(path):
         or not length.value
     ):
         return ""
-    return ctypes.wstring_at(pointer.value, length.value).rstrip("\0")
+    address = pointer.value
+    if not address:
+        return ""
+    return ctypes.wstring_at(address, length.value).rstrip("\0")
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pid", type=int, required=True)
     args = parser.parse_args()

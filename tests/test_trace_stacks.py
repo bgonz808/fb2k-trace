@@ -12,7 +12,7 @@ from fb2k_trace import trace_stacks
 from fb2k_trace.trace_stacks import Images, preferred_base, symbolize
 
 
-def test_an_address_maps_to_the_image_that_holds_it():
+def test_an_address_maps_to_the_image_that_holds_it() -> None:
     images = Images()
     images.add(0x2000, 0x3000, "b.dll")
     images.add(0x1000, 0x1800, "a.dll")
@@ -20,14 +20,14 @@ def test_an_address_maps_to_the_image_that_holds_it():
     assert images.find(0x2FFF) == ("b.dll", 0xFFF)
 
 
-def test_an_address_outside_every_image_has_none():
+def test_an_address_outside_every_image_has_none() -> None:
     images = Images()
     images.add(0x1000, 0x1800, "a.dll")
     assert images.find(0x0800) == (None, 0x0800)  # before the first
     assert images.find(0x1900) == (None, 0x1900)  # past its end
 
 
-def test_an_image_named_twice_at_one_base_is_kept_once():
+def test_an_image_named_twice_at_one_base_is_kept_once() -> None:
     images = Images()
     images.add(0x1000, 0x1800, "a.dll")
     images.add(0x1000, 0x9000, "again.dll")
@@ -51,13 +51,15 @@ def pe_header(wide: bool, base: int) -> bytes:
 @pytest.mark.parametrize(("wide", "base"), [(True, 0x180000000), (False, 0x10000000)])
 def test_the_preferred_base_is_read_from_32_and_64_bit_headers(
     tmp_path: Path, wide: bool, base: int
-):
+) -> None:
     dll = tmp_path / "ours.dll"
     dll.write_bytes(pe_header(wide, base))
     assert preferred_base(dll) == base
 
 
-def test_without_offsets_or_a_symbolizer_nothing_is_named(tmp_path: Path, monkeypatch):
+def test_without_offsets_or_a_symbolizer_nothing_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     dll = tmp_path / "ours.dll"
     dll.write_bytes(pe_header(True, 0x180000000))
     assert symbolize(dll, []) == {}
@@ -81,7 +83,9 @@ Stack, 500, 5, 1, 0x180000700
 """
 
 
-def test_memory_is_summed_by_stack_for_the_process_asked(monkeypatch, capsys, tmp_path: Path):
+def test_memory_is_summed_by_stack_for_the_process_asked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
     monkeypatch.setattr(trace_stacks, "SYMBOLIZER", tmp_path / "missing" / "llvm-symbolizer.exe")
     monkeypatch.setattr(sys, "stdin", io.StringIO(DUMP))
     monkeypatch.setattr(sys, "argv", ["fb2k-trace-stacks", "--pid", "1234", "--dll", "ours.dll"])

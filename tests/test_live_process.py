@@ -13,7 +13,9 @@ from fb2k_trace import census, ms_modules
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows' own calls")
 
 
-def test_census_of_this_process(monkeypatch, capsys, tmp_path: Path):
+def test_census_of_this_process(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
     figures = tmp_path / "census.json"
     monkeypatch.setattr(
         sys,
@@ -37,7 +39,9 @@ def test_census_of_this_process(monkeypatch, capsys, tmp_path: Path):
     assert written  # the figures as JSON too
 
 
-def test_microsoft_modules_of_this_process(monkeypatch, capsys):
+def test_microsoft_modules_of_this_process(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setattr(sys, "argv", ["fb2k-ms-modules", "--pid", str(os.getpid())])
     ms_modules.main()
     out = capsys.readouterr().out.lower()

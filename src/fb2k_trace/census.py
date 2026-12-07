@@ -1,6 +1,6 @@
 """What a running foobar2000 is doing, thread by thread - read-only, no administrator, no trace.
 
-    python census.py --pid N [--seconds 10] [--handles] [--json out.json]
+    uv run fb2k-census --pid N [--seconds 10] [--handles] [--json out.json]
 
 For each thread, over the window: its name (SetThreadDescription; else the module its code
 started in), context switches a second, CPU cycles a second (QueryThreadCycleTime: work done,
@@ -16,9 +16,11 @@ import argparse
 import ctypes
 import ctypes.wintypes as wt
 import json
-import sys
 import time
 from collections import defaultdict
+
+# A module's range: (base, end, name).
+ModuleRange = tuple[int, int, str]
 
 ntdll = ctypes.WinDLL("ntdll")
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -108,7 +110,7 @@ class HANDLE_ENTRY(ctypes.Structure):
     ]
 
 
-def query(info_class, size=1 << 20):
+def query(info_class: int, size: int = 1 << 20) -> ctypes.Array[ctypes.c_char]:
     while True:
         buffer = ctypes.create_string_buffer(size)
         needed = wt.ULONG(0)
@@ -124,7 +126,7 @@ def query(info_class, size=1 << 20):
         return buffer
 
 
-def process_snapshot(pid):
+def process_snapshot(pid: int) -> tuple[dict[str, int], dict[int, tuple[int, int]]]:
     """The process's figures and its threads' (tid -> (context switches, kernel+user 100 ns))."""
     buffer = query(SystemProcessInformation)
     base = ctypes.addressof(buffer)
@@ -132,7 +134,7 @@ def process_snapshot(pid):
     while True:
         info = SYSTEM_PROCESS_INFORMATION.from_address(base + offset)
         if (info.UniqueProcessId or 0) == pid:
-            threads = {}
+            threads: dict[int, tuple[int, int]] = {}
             first = base + offset + ctypes.sizeof(SYSTEM_PROCESS_INFORMATION)
             for index in range(info.NumberOfThreads):
                 thread = SYSTEM_THREAD_INFORMATION.from_address(
@@ -156,7 +158,7 @@ def process_snapshot(pid):
         offset += info.NextEntryOffset
 
 
-def module_ranges(pid):
+def module_ranges(pid: int) -> list[ModuleRange]:
     """[(base, end, name)] of the process's modules (for naming a thread by where it started)."""
     process = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, False, pid)
     if not process:
@@ -176,7 +178,7 @@ def module_ranges(pid):
                 ("EntryPoint", ctypes.c_void_p),
             ]
 
-        ranges = []
+        ranges: list[ModuleRange] = []
         name = ctypes.create_unicode_buffer(260)
         for handle in modules[: needed.value // ctypes.sizeof(ctypes.c_void_p)]:
             if not handle:
@@ -192,7 +194,7 @@ def module_ranges(pid):
         kernel32.CloseHandle(process)
 
 
-def thread_facts(tid, modules):
+def thread_facts(tid: int, modules: list[ModuleRange]) -> tuple[str | None, int | None]:
     """(name, cycles) of a thread: its description, else 'module' where its code started."""
     kernel32.OpenThread.restype = wt.HANDLE
     handle = kernel32.OpenThread(
@@ -232,9 +234,9 @@ def thread_facts(tid, modules):
         kernel32.CloseHandle(handle)
 
 
-def handle_types(pid):
+def handle_types(pid: int) -> dict[str, int]:
     """{type name: count} of the process's handles."""
-    names = {}
+    names: dict[int, str] = {}
     buffer = ctypes.create_string_buffer(1 << 16)
     needed = wt.ULONG(0)
     while (
@@ -258,7 +260,7 @@ def handle_types(pid):
     data = query(SystemExtendedHandleInformation, 1 << 22)
     total = ctypes.c_size_t.from_buffer(data).value
     first = ctypes.addressof(data) + 2 * ctypes.sizeof(ctypes.c_size_t)
-    counts = defaultdict(int)
+    counts: defaultdict[str, int] = defaultdict(int)
     for index in range(total):
         entry = HANDLE_ENTRY.from_address(first + index * ctypes.sizeof(HANDLE_ENTRY))
         if entry.UniqueProcessId == pid:
@@ -266,7 +268,7 @@ def handle_types(pid):
     return dict(counts)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--seconds", type=float, default=10.0)
@@ -321,7 +323,9 @@ def main():
     seconds = time.perf_counter() - started
     handles_after = handle_types(args.pid) if args.handles else None
 
-    groups = defaultdict(lambda: {"threads": 0, "cswitch": 0.0, "mcycles": 0.0, "cpu_ms": 0.0})
+    groups: defaultdict[str, dict[str, float]] = defaultdict(
+        lambda: {"threads": 0, "cswitch": 0.0, "mcycles": 0.0, "cpu_ms": 0.0}
+    )
     for tid, (switches, time_100ns) in after.items():
         name, cycles = cycles_after.get(tid, (None, None))
         name = name or "[gone]"
@@ -336,7 +340,7 @@ def main():
     ours = {name: g for name, g in groups.items() if name.startswith(args.ours)}
     rest = {name: g for name, g in groups.items() if not name.startswith(args.ours)}
 
-    def total(part):
+    def total(part: dict[str, dict[str, float]]) -> dict[str, float]:
         return {
             key: sum(g[key] for g in part.values())
             for key in ("threads", "cswitch", "mcycles", "cpu_ms")
@@ -365,7 +369,7 @@ def main():
                 f"   {group['mcycles']:8.1f} Mc/s {group['cswitch']:7.0f} cs/s "
                 f"{group['cpu_ms']:6.1f} ms/s x{group['threads']:<3} {name}"
             )
-    if handles_after is not None:
+    if handles_after is not None and handles_before is not None:
         changed = {
             kind: handles_after.get(kind, 0) - handles_before.get(kind, 0)
             for kind in set(handles_after) | set(handles_before)
@@ -393,4 +397,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

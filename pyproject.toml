@@ -3,7 +3,7 @@ name = "fb2k-trace"
 version = "0.1.0a2"
 description = "Tools beside prompt-free ETW traces of foobar2000 components: thread census, Microsoft modules, xperf stacks"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.13"
 dependencies = []
 
 [project.scripts]
@@ -23,14 +23,15 @@ dev = ["ruff", "mypy", "bandit", "pytest", "pytest-cov", "pip-audit"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.mypy]
-python_version = "3.12"
-ignore_missing_imports = true
+python_version = "3.13"
+strict = true
+files = ["src", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

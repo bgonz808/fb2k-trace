@@ -21,11 +21,14 @@ import struct
 import subprocess  # nosec B404 - runs llvm-symbolizer only (symbolize)
 import sys
 from collections import defaultdict
+from collections.abc import Collection
 from pathlib import Path
 
 GENERIC = re.compile(
     r"(?i)^(ntoskrnl|ntdll|kernelbase|kernel32|ucrtbase|vcruntime140(_1)?|msvcp140|hal|win32k\w*)\."
 )
+# A stack told apart by its frames: ((module, offset), ...).
+Key = tuple[tuple[str, int], ...]
 PID = re.compile(r"\(\s*(\d+)\)\s*$")
 # llvm-symbolizer: on the PATH, else where LLVM installs itself (%ProgramFiles%\LLVM\bin).
 SYMBOLIZER = Path(
@@ -37,18 +40,18 @@ SYMBOLIZER = Path(
 class Images:
     """Address -> (module, offset), from image load lines."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.bases: list[int] = []
         self.entries: list[tuple[int, int, str]] = []
 
-    def add(self, base, end, name):
+    def add(self, base: int, end: int, name: str) -> None:
         index = bisect.bisect_left(self.bases, base)
         if index < len(self.bases) and self.bases[index] == base:
             return
         self.bases.insert(index, base)
         self.entries.insert(index, (base, end, name))
 
-    def find(self, address):
+    def find(self, address: int) -> tuple[str | None, int]:
         index = bisect.bisect_right(self.bases, address) - 1
         if index >= 0:
             base, end, name = self.entries[index]
@@ -61,14 +64,14 @@ def preferred_base(dll: Path) -> int:
     data = dll.read_bytes()[:4096]
     pe = struct.unpack_from("<I", data, 0x3C)[0]
     magic = struct.unpack_from("<H", data, pe + 24)[0]
-    return (
+    return int(
         struct.unpack_from("<Q", data, pe + 24 + 24)[0]
         if magic == 0x20B
         else struct.unpack_from("<I", data, pe + 24 + 28)[0]
     )
 
 
-def symbolize(dll: Path, offsets):
+def symbolize(dll: Path, offsets: Collection[int]) -> dict[int, str]:
     """Our DLL's offsets -> function names (llvm-symbolizer, the PDB beside the DLL)."""
     if not offsets or not SYMBOLIZER.is_file():
         return {}
@@ -89,7 +92,7 @@ def symbolize(dll: Path, offsets):
         text=True,
         check=False,
     )
-    names = {}
+    names: dict[int, str] = {}
     lines = done.stdout.splitlines()
     # (strict=False: a symbolizer that answers fewer lines leaves the rest unnamed)
     for offset, index in zip(ordered, range(0, len(lines), 2), strict=False):
@@ -97,7 +100,7 @@ def symbolize(dll: Path, offsets):
     return names
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--dll", required=True, help="our DLL as loaded (its PDB beside it)")
@@ -109,14 +112,14 @@ def main():
     dll = Path(arguments.dll)
     ours = dll.name.lower()
     user, kernel = Images(), Images()
-    tables = {
+    tables: dict[str, defaultdict[Key, list[int]]] = {
         "committed": defaultdict(lambda: [0, 0]),
         "given back": defaultdict(lambda: [0, 0]),
         "first touched": defaultdict(lambda: [0, 0]),
     }
-    current = None  # (table, bytes, timestamp, frames)
+    current: tuple[str, int, str, list[int]] | None = None  # (table, bytes, timestamp, frames)
 
-    def finish():
+    def finish() -> None:
         if current is None:
             return
         table, size, _, frames = current
