@@ -282,10 +282,23 @@ static long Trim(string root, long most)
     return total;
 }
 
+// llvm-symbolizer: on the PATH, else where LLVM installs itself (%ProgramFiles%\LLVM\bin).
+static string FindSymbolizer()
+{
+    const string name = "llvm-symbolizer.exe";
+    foreach (var folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+    {
+        if (folder.Length == 0) continue;
+        var candidate = Path.Combine(folder.Trim(), name);
+        if (File.Exists(candidate)) return candidate;
+    }
+    return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LLVM", "bin", name);
+}
+
 // Our DLL's offsets -> function names, from the PDB beside it (llvm-symbolizer).
 static List<string> Symbolize(string dll, List<long> offsets)
 {
-    var symbolizer = @"C:\Program Files\LLVM\bin\llvm-symbolizer.exe";
+    var symbolizer = FindSymbolizer();
     if (!File.Exists(symbolizer) || offsets.Count == 0) return offsets.Select(o => $"+0x{o:x}").ToList();
     var bytes = File.ReadAllBytes(dll);
     var pe = BitConverter.ToInt32(bytes, 0x3C);

@@ -3,7 +3,7 @@
 #      matched by its full path (umdh-enable.cmd): collecting stacks slows a process (the
 #      Intel encoder started in 10-22 s instead of 2.4, 2026-12-04), so the everyday sandbox
 #      (fb2k-helper) never does; a foobar2000 anywhere else is not touched
-#   2. C:\ProgramData\foo_out_chromecast-dev: only administrators and SYSTEM may write; the
+#   2. %ProgramData%\foo_out_chromecast-dev: only administrators and SYSTEM may write; the
 #      trace script and its settings in trace\; traces and results in trace\out\, which this
 #      user alone may read and delete
 #   3. the scheduled task "foo_out_chromecast trace": trace\trace-task.ps1 (and the WPR
@@ -16,7 +16,7 @@
 param([string]$Sandbox = (Join-Path $env:LOCALAPPDATA 'foo_out_chromecast-dev\fb2k-helper\foobar2000.exe'),
       [string]$UmdhCopy = (Join-Path $env:LOCALAPPDATA 'foo_out_chromecast-dev\fb2k-umdh\foobar2000.exe'))
 $ErrorActionPreference = 'Stop'
-$base = 'C:\ProgramData\foo_out_chromecast-dev'
+$base = Join-Path $env:ProgramData 'foo_out_chromecast-dev'
 $root = Join-Path $base 'trace'
 $out = Join-Path $root 'out'
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value

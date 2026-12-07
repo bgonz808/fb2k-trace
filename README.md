@@ -11,7 +11,7 @@ administrator once; everything after runs as the user, with no prompt on the scr
   `dev-undo.cmd` takes it all away):
   - the scheduled task "foo_out_chromecast trace" (`trace-task.ps1`, run as SYSTEM, on demand
     only, by this user without a prompt), installed into
-    `C:\ProgramData\foo_out_chromecast-dev\trace\` (administrators and SYSTEM write; users read
+    `%ProgramData%\foo_out_chromecast-dev\trace\` (administrators and SYSTEM write; users read
     and run; traces and results in `out\`, which this user alone reads and deletes);
   - heap stack collection (UMDH, gflags +ust) for one sandbox copy only, matched by its full
     path (`umdh-enable.cmd`); `heapflags.ps1` shows whether a process collects them;

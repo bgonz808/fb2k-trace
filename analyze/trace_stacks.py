@@ -13,7 +13,9 @@ ucrtbase, the kernel), so one place in the code is one line however it reached t
 """
 import argparse
 import bisect
+import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -22,7 +24,9 @@ from pathlib import Path
 
 GENERIC = re.compile(r"(?i)^(ntoskrnl|ntdll|kernelbase|kernel32|ucrtbase|vcruntime140(_1)?|msvcp140|hal|win32k\w*)\.")
 PID = re.compile(r"\(\s*(\d+)\)\s*$")
-SYMBOLIZER = Path(r"C:\Program Files\LLVM\bin\llvm-symbolizer.exe")
+# llvm-symbolizer: on the PATH, else where LLVM installs itself (%ProgramFiles%\LLVM\bin).
+SYMBOLIZER = Path(shutil.which("llvm-symbolizer") or
+                  Path(os.environ.get("ProgramFiles", "")) / "LLVM" / "bin" / "llvm-symbolizer.exe")
 
 
 class Images:
