@@ -5,6 +5,9 @@
 //
 // --resources: foo_out_chromecast's Resources samples as rates, and context switches by thread (Resources.cs).
 // --gpu: the graphics kernel's events (the Gpu profile) by kind, with their fields (Gpu.cs).
+// --wakes (a trace of the Cpu profile): every wake of this process's threads by what ended its wait and
+// where it waited; empty wakes; the UI thread's long runs, long waits and waits for a processor; the
+// threads of other processes this one woke (Wakes.cs).
 // --retained (a trace of the Retained profile, spanning a cast, its stop and after): what is still
 // held at the end - memory committed during the trace and never given back, threads made during it
 // and still alive - each by the stack that made it; and the graphics kernel's events by kind.
@@ -35,6 +38,10 @@ var pid = int.Parse(args[1]);
 if (args.Contains("--resources"))
 {
     return Resources.Run(path, pid);  // (Resources.cs: our sampler's events and the context switches)
+}
+if (args.Contains("--wakes"))
+{
+    return Wakes.Run(path, pid, args);  // (Wakes.cs: why each thread ran, and the UI thread's stalls)
 }
 if (args.Contains("--gpu"))
 {
@@ -166,7 +173,7 @@ void NameOurs(IEnumerable<List<(string module, long offset, string? function)>> 
     {
         var dll = ours[group.Key];
         var offsets = group.Select(f => f.offset).OrderBy(o => o).ToList();
-        foreach (var (offset, name) in offsets.Zip(Symbolize(dll, offsets))) names[(group.Key, offset)] = name;
+        foreach (var (offset, name) in offsets.Zip(Symbolizer.Names(dll, offsets))) names[(group.Key, offset)] = name;
     }
 }
 
@@ -280,39 +287,4 @@ static long Trim(string root, long most)
         try { file.Delete(); total -= size; } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
     return total;
-}
-
-// llvm-symbolizer: on the PATH, else where LLVM installs itself (%ProgramFiles%\LLVM\bin).
-static string FindSymbolizer()
-{
-    const string name = "llvm-symbolizer.exe";
-    foreach (var folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
-    {
-        if (folder.Length == 0) continue;
-        var candidate = Path.Combine(folder.Trim(), name);
-        if (File.Exists(candidate)) return candidate;
-    }
-    return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LLVM", "bin", name);
-}
-
-// Our DLL's offsets -> function names, from the PDB beside it (llvm-symbolizer).
-static List<string> Symbolize(string dll, List<long> offsets)
-{
-    var symbolizer = FindSymbolizer();
-    if (!File.Exists(symbolizer) || offsets.Count == 0) return offsets.Select(o => $"+0x{o:x}").ToList();
-    var bytes = File.ReadAllBytes(dll);
-    var pe = BitConverter.ToInt32(bytes, 0x3C);
-    var wide = BitConverter.ToUInt16(bytes, pe + 24) == 0x20B;
-    var preferred = wide ? (long)BitConverter.ToUInt64(bytes, pe + 24 + 24) : BitConverter.ToUInt32(bytes, pe + 24 + 28);
-    var start = new ProcessStartInfo(symbolizer)
-    {
-        RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
-    };
-    foreach (var argument in new[] { $"--obj={dll}", "--functions=short", "--demangle", "--no-inlines", "--output-style=GNU" })
-        start.ArgumentList.Add(argument);
-    foreach (var offset in offsets) start.ArgumentList.Add($"0x{preferred + offset:x}");
-    using var process = Process.Start(start)!;
-    var lines = process.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.TrimEntries);
-    process.WaitForExit();
-    return offsets.Select((o, i) => i * 2 < lines.Length && lines[i * 2].Length > 0 ? lines[i * 2] : $"+0x{o:x}").ToList();
 }

@@ -16,6 +16,9 @@ administrator once; everything after runs as the user, with no prompt on the scr
   - heap stack collection (UMDH, gflags +ust) for one sandbox copy only, matched by its full
     path (`umdh-enable.cmd`); `heapflags.ps1` shows whether a process collects them;
   - private-network firewall rules for the sandbox copies (they never prompt).
+- `.claude/skills/fb2k-trace/SKILL.md` - the audit method for Claude Code sessions: work is done
+  efficiently, idle means idle - states and budgets, the sandbox, the cascade, reading each mode,
+  the pitfalls already paid for.
 - `analyze/` - reading traces as streams, never writing them out as text:
   - `FbTrace/` (C#, .NET 8, on TraceProcessing - WPA's engine as a library) - the standard:
     who commits memory, gives it back and touches it first, by call stack, in one process, with
@@ -30,6 +33,12 @@ administrator once; everything after runs as the user, with no prompt on the scr
     memory buffers, zeroed as events fill them on whichever thread writes the event - ours write
     many. They are counted apart, not as anyone's churn (one trace: 28.9 MB of 142.3 MB, 23 MB
     of it on our threads). Telling them apart needs Microsoft's symbols.
+    Modes: `--retained`, `--resources`, `--gpu [--wait-ms N]`, and `--wakes` (a `cpu` trace): every
+    wake of the process's threads by what ended its wait (which thread and from where, another
+    process, or a timer or device) and where it waited; empty wakes (ran under `--empty-us`, then
+    waited again); the UI thread's long runs (with the samples inside them), long waits and who
+    ended them, and waits for a processor; the threads of other processes it woke.
+    `[--window <from>-<to>] [--empty-us 50] [--ui-ms 16] [--ui <tid>] [--top 12] [--depth 4]`.
   - The Python tools (`src/fb2k_trace`, standard library only) run in uv's environment: `uv sync`
     once, then `uv run fb2k-census`, `uv run fb2k-ms-modules --pid N` (the Microsoft modules a
     process has loaded: whose symbols may come from Microsoft), `uv run fb2k-trace-stacks`.
