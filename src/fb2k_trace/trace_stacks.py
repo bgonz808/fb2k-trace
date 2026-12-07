@@ -2,7 +2,7 @@
 kernel trace (trace-task.ps1, profile faults) as a stream: xperf's event text piped in, never
 written anywhere. Only the summary is printed.
 
-    xperf -i trace.etl -quiet -a dumper | python trace_stacks.py --pid 11408 --dll foo_out_chromecast.dll
+    xperf -i trace.etl -quiet -a dumper | uv run fb2k-trace-stacks --pid 11408 --dll ours.dll
 
 Each stack is the event's return addresses mapped to module+offset (from the trace's image
 loads for that process and the kernel's); frames in our DLL are named from its PDB with
@@ -11,22 +11,27 @@ COMMIT), decommitted or released (VirtualFree), and pages first touched (DemandZ
 4 KB each). Stacks are told apart by their frames outside the allocators (ntdll, KernelBase,
 ucrtbase, the kernel), so one place in the code is one line however it reached the heap.
 """
+
 import argparse
 import bisect
 import os
 import re
 import shutil
 import struct
-import subprocess
+import subprocess  # nosec B404 - runs llvm-symbolizer only (symbolize)
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-GENERIC = re.compile(r"(?i)^(ntoskrnl|ntdll|kernelbase|kernel32|ucrtbase|vcruntime140(_1)?|msvcp140|hal|win32k\w*)\.")
+GENERIC = re.compile(
+    r"(?i)^(ntoskrnl|ntdll|kernelbase|kernel32|ucrtbase|vcruntime140(_1)?|msvcp140|hal|win32k\w*)\."
+)
 PID = re.compile(r"\(\s*(\d+)\)\s*$")
 # llvm-symbolizer: on the PATH, else where LLVM installs itself (%ProgramFiles%\LLVM\bin).
-SYMBOLIZER = Path(shutil.which("llvm-symbolizer") or
-                  Path(os.environ.get("ProgramFiles", "")) / "LLVM" / "bin" / "llvm-symbolizer.exe")
+SYMBOLIZER = Path(
+    shutil.which("llvm-symbolizer")
+    or Path(os.environ.get("ProgramFiles", "")) / "LLVM" / "bin" / "llvm-symbolizer.exe"
+)
 
 
 class Images:
@@ -56,7 +61,11 @@ def preferred_base(dll: Path) -> int:
     data = dll.read_bytes()[:4096]
     pe = struct.unpack_from("<I", data, 0x3C)[0]
     magic = struct.unpack_from("<H", data, pe + 24)[0]
-    return struct.unpack_from("<Q", data, pe + 24 + 24)[0] if magic == 0x20B else struct.unpack_from("<I", data, pe + 24 + 28)[0]
+    return (
+        struct.unpack_from("<Q", data, pe + 24 + 24)[0]
+        if magic == 0x20B
+        else struct.unpack_from("<I", data, pe + 24 + 28)[0]
+    )
 
 
 def symbolize(dll: Path, offsets):
@@ -65,12 +74,25 @@ def symbolize(dll: Path, offsets):
         return {}
     base = preferred_base(dll)
     ordered = sorted(offsets)
-    done = subprocess.run([str(SYMBOLIZER), f"--obj={dll}", "--functions=short", "--demangle", "--no-inlines",
-                           "--output-style=GNU", *[hex(base + offset) for offset in ordered]],
-                          capture_output=True, text=True, check=False)
+    # nosec B603: a fixed tool, an argument list (no shell); the DLL is the user's own argument.
+    done = subprocess.run(  # nosec B603
+        [
+            str(SYMBOLIZER),
+            f"--obj={dll}",
+            "--functions=short",
+            "--demangle",
+            "--no-inlines",
+            "--output-style=GNU",
+            *[hex(base + offset) for offset in ordered],
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     names = {}
     lines = done.stdout.splitlines()
-    for offset, index in zip(ordered, range(0, len(lines), 2)):
+    # (strict=False: a symbolizer that answers fewer lines leaves the rest unnamed)
+    for offset, index in zip(ordered, range(0, len(lines), 2), strict=False):
         names[offset] = lines[index].strip()
     return names
 
@@ -80,13 +102,18 @@ def main():
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--dll", required=True, help="our DLL as loaded (its PDB beside it)")
     parser.add_argument("--top", type=int, default=15)
-    parser.add_argument("--frames", type=int, default=6, help="frames outside the allocators that tell stacks apart")
+    parser.add_argument(
+        "--frames", type=int, default=6, help="frames outside the allocators that tell stacks apart"
+    )
     arguments = parser.parse_args()
     dll = Path(arguments.dll)
     ours = dll.name.lower()
     user, kernel = Images(), Images()
-    tables = {"committed": defaultdict(lambda: [0, 0]), "given back": defaultdict(lambda: [0, 0]),
-              "first touched": defaultdict(lambda: [0, 0])}
+    tables = {
+        "committed": defaultdict(lambda: [0, 0]),
+        "given back": defaultdict(lambda: [0, 0]),
+        "first touched": defaultdict(lambda: [0, 0]),
+    }
     current = None  # (table, bytes, timestamp, frames)
 
     def finish():
@@ -97,7 +124,9 @@ def main():
         for address in frames:
             module, offset = (kernel if address >= 0xFFFF800000000000 else user).find(address)
             named.append((module or "?", offset))
-        key = tuple(frame for frame in named if not GENERIC.match(frame[0]))[:arguments.frames] or tuple(named[:3])
+        key = tuple(frame for frame in named if not GENERIC.match(frame[0]))[
+            : arguments.frames
+        ] or tuple(named[:3])
         entry = tables[table][key]
         entry[0] += size
         entry[1] += 1
@@ -140,16 +169,29 @@ def main():
                     current = ("given back", size, fields[0], [])
     finish()
 
-    tops = {name: sorted(table.items(), key=lambda item: -item[1][0])[:arguments.top] for name, table in tables.items()}
-    offsets = {offset for top in tops.values() for key, _ in top for module, offset in key if module.lower() == ours}
+    tops = {
+        name: sorted(table.items(), key=lambda item: -item[1][0])[: arguments.top]
+        for name, table in tables.items()
+    }
+    offsets = {
+        offset
+        for top in tops.values()
+        for key, _ in top
+        for module, offset in key
+        if module.lower() == ours
+    }
     names = symbolize(dll, offsets)
     for name, top in tops.items():
         total = sum(value[0] for value in tables[name].values())
         count = sum(value[1] for value in tables[name].values())
         print(f"== {name}: {total / 1048576:.1f} MB in {count} events")
         for key, (size, events) in top:
-            frames = [names.get(offset, f"{module}+0x{offset:x}") if module.lower() == ours else f"{module}+0x{offset:x}"
-                      for module, offset in key]
+            frames = [
+                names.get(offset, f"{module}+0x{offset:x}")
+                if module.lower() == ours
+                else f"{module}+0x{offset:x}"
+                for module, offset in key
+            ]
             print(f"{size / 1048576:8.1f} MB {events:7d}  " + " <- ".join(frames))
     return 0
 

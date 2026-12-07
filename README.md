@@ -30,14 +30,18 @@ administrator once; everything after runs as the user, with no prompt on the scr
     memory buffers, zeroed as events fill them on whichever thread writes the event - ours write
     many. They are counted apart, not as anyone's churn (one trace: 28.9 MB of 142.3 MB, 23 MB
     of it on our threads). Telling them apart needs Microsoft's symbols.
-  - `census.py` - what a running foobar2000 is doing, thread by thread, without a trace or an
-    administrator: `python census.py --pid N --seconds 10 --handles` - per thread (its name, or
+  - The Python tools (`src/fb2k_trace`, standard library only) run in uv's environment: `uv sync`
+    once, then `uv run fb2k-census`, `uv run fb2k-ms-modules --pid N` (the Microsoft modules a
+    process has loaded: whose symbols may come from Microsoft), `uv run fb2k-trace-stacks`.
+    Checks: `uv run ruff check`, `uv run mypy src`, `uv run bandit -r src`, `uv run pytest`.
+  - `fb2k-census` - what a running foobar2000 is doing, thread by thread, without a trace or an
+    administrator: `uv run fb2k-census --pid N --seconds 10 --handles` - per thread (its name, or
     the module it started in) context switches a second, cycles a second and CPU time, ours
     apart; handles by type at the start and end. Read-only (the system's process and handle
     lists; threads opened for limited query). For "ours", compare against the same test with
     our component away (foobar2000 alone): work we cause on others' threads shows only there.
-  - `trace_stacks.py` - the same questions from xperf's text, streamed: `xperf -i x.etl -quiet
-    -a dumper -stacktimeshifting | python trace_stacks.py --pid N --dll ours.dll`. A
+  - `fb2k-trace-stacks` - the same questions from xperf's text, streamed: `xperf -i x.etl -quiet
+    -a dumper -stacktimeshifting | uv run fb2k-trace-stacks --pid N --dll ours.dll`. A
     cross-check only: it needs no .NET, but it is ~15x slower, names no module in a WPR trace
     (`?+0x...`), and without `-stacktimeshifting` a third of the faults lose their user-mode
     stack half (measured: with it, every stack matches FbTrace's to the fault).

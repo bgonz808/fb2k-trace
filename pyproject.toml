@@ -1,0 +1,37 @@
+[project]
+name = "fb2k-trace"
+version = "0.1.0a2"
+description = "Tools beside prompt-free ETW traces of foobar2000 components: thread census, Microsoft modules, xperf stacks"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+fb2k-census = "fb2k_trace.census:main"
+fb2k-ms-modules = "fb2k_trace.ms_modules:main"
+fb2k-trace-stacks = "fb2k_trace.trace_stacks:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fb2k_trace"]
+
+[dependency-groups]
+dev = ["ruff", "mypy", "bandit", "pytest", "pytest-cov", "pip-audit"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=fb2k_trace --cov-report=term-missing"

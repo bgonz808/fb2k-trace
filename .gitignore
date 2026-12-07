@@ -4,3 +4,11 @@ __pycache__/
 out/
 bin/
 obj/
+
+# Python (uv)
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+dist/
