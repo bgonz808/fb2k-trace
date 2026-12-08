@@ -12,3 +12,6 @@ obj/
 .mypy_cache/
 .coverage
 dist/
+
+# The bootstrapped .NET SDK (bootstrap.ps1)
+.dotnet/

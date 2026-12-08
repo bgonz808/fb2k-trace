@@ -20,7 +20,7 @@ administrator once; everything after runs as the user, with no prompt on the scr
   efficiently, idle means idle - states and budgets, the sandbox, the cascade, reading each mode,
   the pitfalls already paid for.
 - `analyze/` - reading traces as streams, never writing them out as text:
-  - `FbTrace/` (C#, .NET 8, on TraceProcessing - WPA's engine as a library) - the standard:
+  - `FbTrace/` (C#, .NET 10, on TraceProcessing - WPA's engine as a library) - the standard:
     who commits memory, gives it back and touches it first, by call stack, in one process, with
     ours apart from everything else: `dotnet FbTrace.dll x.etl <pid> <folder with our DLLs and
     PDBs> [--no-ms-symbols]`. Function names: Microsoft's images from Microsoft's public symbol
@@ -45,21 +45,26 @@ administrator once; everything after runs as the user, with no prompt on the scr
     waited for and who ended them; the threads of other processes it woke.
     `[--window <from>-<to>] [--empty-us 50] [--ui-ms 16] [--ui <tid>] [--send-ms 15.6] [--top 12]
     [--depth 4]`. `tests/probes/send_probe.py` is a known workload to check it against.
-  - The Python tools (`src/fb2k_trace`, standard library only) run in uv's environment: `uv sync`
-    once, then `uv run fb2k-census`, `uv run fb2k-ms-modules --pid N` (the Microsoft modules a
-    process has loaded: whose symbols may come from Microsoft), `uv run fb2k-trace-stacks`.
-    Checks: `uv run ruff check`, `uv run mypy src`, `uv run bandit -r src`, `uv run pytest`.
+    `FbTrace --ms-modules <pid>`: a running process's Microsoft-made modules (whose symbols may
+    come from Microsoft) - the same rule the lookups use.
+  - Building it: `powershell -NoProfile -ExecutionPolicy Bypass -File bootstrap.ps1` gets the
+    SDK that `global.json` names into `.dotnet\` (git-ignored; no administrator, nothing
+    machine-wide; Microsoft's `dotnet-install.ps1`, run only when its signature is Microsoft's),
+    builds FbTrace and runs `FbTrace.Tests` (xunit v3, on Microsoft.Testing.Platform). Then
+    `.dotnet\dotnet.exe analyze\FbTrace\bin\Release\net10.0\FbTrace.dll ...`.
+  - The Python tool (`src/fb2k_trace`, standard library only) runs in uv's environment: `uv sync`
+    once, then `uv run fb2k-census`. Checks: `uv run ruff check`, `uv run mypy`,
+    `uv run bandit -r src`, `uv run pytest`.
   - `fb2k-census` - what a running foobar2000 is doing, thread by thread, without a trace or an
     administrator: `uv run fb2k-census --pid N --seconds 10 --handles` - per thread (its name, or
     the module it started in) context switches a second, cycles a second and CPU time, ours
     apart; handles by type at the start and end. Read-only (the system's process and handle
     lists; threads opened for limited query). For "ours", compare against the same test with
     our component away (foobar2000 alone): work we cause on others' threads shows only there.
-  - `fb2k-trace-stacks` - the same questions from xperf's text, streamed: `xperf -i x.etl -quiet
-    -a dumper -stacktimeshifting | uv run fb2k-trace-stacks --pid N --dll ours.dll`. A
-    cross-check only: it needs no .NET, but it is ~15x slower, names no module in a WPR trace
-    (`?+0x...`), and without `-stacktimeshifting` a third of the faults lose their user-mode
-    stack half (measured: with it, every stack matches FbTrace's to the fault).
+  - (Retired 2026-12-07: `trace_stacks.py`, xperf's text piped through Python - the cascade's
+    first step, kept as a cross-check until FbTrace had proved itself: ~15x slower, no module
+    names in a WPR trace, and without `-stacktimeshifting` a third of the faults lost their
+    user-mode half. With it, every stack had matched FbTrace's to the fault. In git history.)
 
   The measures differ, and each is said by name: FbTrace follows each committed byte's lifetime
   (one call later freed in parts is several *pieces*; "given back" is only bytes that were

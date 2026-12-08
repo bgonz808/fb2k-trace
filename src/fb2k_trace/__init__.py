@@ -1,5 +1,4 @@
-"""fb2k-trace's Python tools: a running foobar2000's threads (census), the Microsoft modules it has
-loaded (ms_modules), and stacks from xperf's text dump (trace_stacks). The trace analyzer itself is
-the C# FbTrace beside them (analyze/FbTrace)."""
+"""fb2k-trace's Python tool: a running foobar2000's threads (census), live, without a trace. The
+trace analyzer is the C# FbTrace beside it (analyze/FbTrace)."""
 
 __version__ = "0.1.0a2"

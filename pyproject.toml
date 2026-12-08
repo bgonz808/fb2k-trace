@@ -1,15 +1,13 @@
 [project]
 name = "fb2k-trace"
 version = "0.1.0a2"
-description = "Tools beside prompt-free ETW traces of foobar2000 components: thread census, Microsoft modules, xperf stacks"
+description = "A live thread census of a running foobar2000 - beside FbTrace, the trace analyzer"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = []
 
 [project.scripts]
 fb2k-census = "fb2k_trace.census:main"
-fb2k-ms-modules = "fb2k_trace.ms_modules:main"
-fb2k-trace-stacks = "fb2k_trace.trace_stacks:main"
 
 [build-system]
 requires = ["hatchling"]

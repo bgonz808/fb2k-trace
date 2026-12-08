@@ -92,8 +92,9 @@ from what follows. Compare against the same run with ours parked.
 | Who has the GPU, who waits on whom? | `gpu` | `FbTrace … --gpu [--wait-ms N]` |
 | Heap allocations by stack | `heap` (sandbox pid) | WPA / the heap trace |
 
-FbTrace: `dotnet analyze/FbTrace/bin/Release/net8.0/FbTrace.dll <x.etl> <pid> [folder with our DLL
-and its PDB] [mode]` - build it with `dotnet build -c Release` in `analyze/FbTrace`. The folder
+FbTrace: `.dotnet\dotnet.exe analyze\FbTrace\bin\Release\net10.0\FbTrace.dll <x.etl> <pid> [folder
+with our DLL and its PDB] [mode]` - `bootstrap.ps1` gets the pinned .NET 10 SDK into `.dotnet\`
+(no administrator), builds it and runs its tests. The folder
 must hold the **exact** DLL that ran (compare hashes) with its PDB, or our frames stay unnamed.
 `--no-ms-symbols` skips Microsoft's server (foobar2000's fetched names still load);
 `FbTrace --fb2k-symbols <version> <arch>` fetches foobar2000's (section 7).
@@ -156,8 +157,9 @@ must hold the **exact** DLL that ran (compare hashes) with its PDB, or our frame
   call: 99.7 % of 67k/s once), not demand-zero. Read the "by kind" line before the tables.
 - **The graphics kernel provider** records nothing without level 5, its keywords and state captured
   at start (the `gpu` profile has them).
-- **The xperf pipe** (`fb2k-trace-stacks`) is a cross-check only: it needs `-stacktimeshifting` (else
-  a third of the stacks lose their user half) and names no module in WPR traces.
+- **xperf's text dumper**, if ever used again (the Python pipe over it is retired): it needs
+  `-stacktimeshifting` (else a third of the stacks lose their user half) and names no module in
+  WPR traces.
 - **The working-set watch** (no-admin fault finder) is a sample, blind to the graphics driver's
   write-combined memory; the address-space walk catches that kind.
 - **Timer resolution** quantizes waits (15.6 ms by default): a narrow wait spread at ~15.6 ms or
@@ -187,7 +189,8 @@ must hold the **exact** DLL that ran (compare hashes) with its PDB, or our frame
   non-Microsoft image excluded; foobar2000's and ours are local-only lookups.
 - **Theirs is not ours:** foobar2000's named frames stay foobar2000's in every "ours apart" figure.
   Never pass foobar2000's folder as the folder of our DLLs.
-- `uv run fb2k-ms-modules --pid N` lists which loaded modules are Microsoft's.
+- `FbTrace --ms-modules <pid>` lists which of a running process's modules are Microsoft's (the
+  same rule the lookups use - one owner, Symbols.cs).
 - Never set `_NT_SYMBOL_PATH` globally: every debugger and profiler on the machine would then fetch
   symbols for every module. FbTrace passes its path itself.
 - **Fetching foobar2000's:** `FbTrace --fb2k-symbols <version> <x64|x86|arm64ec>` downloads that

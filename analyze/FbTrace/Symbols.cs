@@ -28,11 +28,46 @@ static class Symbols
     {
         string? maker = null;
         try { maker = image.CompanyName; } catch (InvalidOperationException) { }
+        return Microsofts(maker, image.Path);
+    }
+
+    internal static bool Microsofts(string? maker, string? path)
+    {
         if (!string.IsNullOrEmpty(maker)) return maker.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase);
-        var where = image.Path ?? "";
+        var where = path ?? "";
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        return where.StartsWith(windows, StringComparison.OrdinalIgnoreCase) &&
+        return where.StartsWith(windows + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
                !where.Contains(@"\DriverStore\", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // --ms-modules <pid>: the modules a running process has loaded that Microsoft made (the ones whose
+    // symbols may come from Microsoft), one path a line. Read-only: the process's module list and
+    // each file's version resource.
+    public static int ListMicrosoftModules(int pid)
+    {
+        System.Diagnostics.Process process;
+        try { process = System.Diagnostics.Process.GetProcessById(pid); }
+        catch (ArgumentException)
+        {
+            Console.Error.WriteLine($"no process {pid}");
+            return 1;
+        }
+        using (process)
+        {
+            IEnumerable<string> paths;
+            try
+            {
+                paths = process.Modules.Cast<System.Diagnostics.ProcessModule>().Select(m => m.FileName).ToList();
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                Console.Error.WriteLine($"cannot read process {pid}'s modules: {e.Message}");
+                return 1;
+            }
+            foreach (var path in paths.Where(p => Microsofts(System.Diagnostics.FileVersionInfo.GetVersionInfo(p).CompanyName, p)))
+                Console.WriteLine(path);
+        }
+        return 0;
     }
 
     // A PDB file's own identity: the GUID and age of its info stream, and the age of its DBI stream

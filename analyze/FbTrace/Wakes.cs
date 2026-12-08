@@ -53,6 +53,26 @@ static class Wakes
         "NtUserRealInternalGetMessage", "NtUserRealWaitMessageEx", "NtUserWaitForMsgAndEvent",
     };
 
+    // A wait inside win32u, from its stub's name and the outermost user32 function above it: the
+    // thread's own message wait (rest), a named window call, or "?" when the stub has no name.
+    internal static (string? call, bool rest) Classify(string? syscall, string? api)
+    {
+        if (syscall == null) return (null, false);
+        // win32u's PDB names each stub twice at one address (NtUser... and ZwUser...): either may come back.
+        var stub = syscall.StartsWith("Zw", StringComparison.Ordinal) ? "Nt" + syscall[2..] : syscall;
+        if (Retrieval.Contains(stub)) return (stub, true);
+        return (syscall == "?" ? "?" : api != null ? $"user32!{api}" : $"win32u!{stub}", false);
+    }
+
+    // What a wait inside a window or graphics call waited for, from the kernel's reason.
+    internal static string WaitedFor(string reason) => reason switch
+    {
+        nameof(KernelWaitReason.WrUserRequest) => "for another thread's window",
+        nameof(KernelWaitReason.WrResource) or nameof(KernelWaitReason.WrPushLock) or nameof(KernelWaitReason.WrMutex)
+            or nameof(KernelWaitReason.WrFastMutex) or nameof(KernelWaitReason.WrGuardedMutex) => "for a lock in the window manager",
+        _ => $"in the kernel ({reason})",
+    };
+
     static double Ms(TraceTimestamp t) => (double)t.RelativeTimestamp.TotalMilliseconds;
 
     static string Option(string[] args, string name, string fallback)
@@ -141,11 +161,7 @@ static class Wakes
                 if (!module.Equals("user32.dll", StringComparison.OrdinalIgnoreCase)) break;
                 api = function ?? api;
             }
-            if (syscall == null) return (null, false);
-            // win32u's PDB names each stub twice at one address (NtUser... and ZwUser...): either may come back.
-            var stub = syscall.StartsWith("Zw", StringComparison.Ordinal) ? "Nt" + syscall[2..] : syscall;
-            if (Retrieval.Contains(stub)) return (stub, true);
-            return (syscall == "?" ? "?" : api != null ? $"user32!{api}" : $"win32u!{syscall}", false);
+            return Classify(syscall, api);
         }
         var pending = new List<List<(string module, long offset)>>();
         string Later(IStackSnapshot? stack)
@@ -336,14 +352,7 @@ static class Wakes
         // the caller's back to a window another thread owns: SetWindowPos, ShowWindow, SetParent,
         // DestroyWindow, SetFocus...), a lock in the window manager (whoever held it ended the wait),
         // or the graphics kernel. All counted; those of --send-ms (a timer tick) or longer listed.
-        static string WaitedFor(string reason) => reason switch
-        {
-            nameof(KernelWaitReason.WrUserRequest) => "for another thread's window",
-            nameof(KernelWaitReason.WrResource) or nameof(KernelWaitReason.WrPushLock) or nameof(KernelWaitReason.WrMutex)
-                or nameof(KernelWaitReason.WrFastMutex) or nameof(KernelWaitReason.WrGuardedMutex) => "for a lock in the window manager",
-            _ => $"in the kernel ({reason})",
-        };
-        var calls = wakes.Where(w => w.Call is { } c && c != "?").ToList();
+        var calls =wakes.Where(w => w.Call is { } c && c != "?").ToList();
         var unnamedCalls = wakes.Count(w => w.Call == "?");
         if (calls.Count == 0 && unnamedCalls > 0)
         {

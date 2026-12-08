@@ -28,6 +28,10 @@ using Microsoft.Windows.EventTracing.Memory;
 using Microsoft.Windows.EventTracing.Processes;
 using Microsoft.Windows.EventTracing.Symbols;
 
+if (args.Length >= 2 && args[0] == "--ms-modules" && int.TryParse(args[1], out var live))
+{
+    return Symbols.ListMicrosoftModules(live);  // (a running process's Microsoft-made modules)
+}
 if (args.Length >= 1 && args[0] == "--fb2k-symbols")
 {
     if (args.Length < 3)
