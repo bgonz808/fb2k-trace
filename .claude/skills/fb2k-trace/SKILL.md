@@ -24,9 +24,13 @@ never time the picture there).
 - **The user's player is untouched:** never clicked, messaged, attached to or configured. Their
   running foobar2000 is read-only: the census, thread readouts and ETW are passive and fine to run;
   anything that sends it a message needs their yes first.
-- **No windows on their screen:** run the sandbox on a hidden desktop (the component repo's
-  `tools/soak/desk.ps1`: `-Hold <s>` keeps the desktop alive, `-Exe`/`-Arguments` start the player
-  or hand it a command line such as `/exit` or `"/command:Chromecast picture test"`).
+- **No windows on their screen:** run the sandbox on a hidden desktop - the component repo's
+  `tools/soak/winreads.py`: `HiddenDesktop(name)` (the desktop lives while it is open; the
+  player started on it holds it too), `.start(exe, arguments)` starts the player or hands it a
+  command line such as `/exit` or `"/command:Chromecast picture test"`. Its readers (`find`,
+  `procstat`, `procfacts`, `handles`, all ctypes: ~3 ms a read, no process started) and
+  `terminate(like)` - which refuses a pattern that names no folder, so it never reaches the
+  user's own player.
 - **Baseline = foobar2000 alone:** the same run with our DLL parked (`foc_perf.py` does this). Work
   that appears only with ours - on any thread, in any process - is ours.
 - Known sandbox artifact: after `/stop` on a hidden desktop, foobar2000's own main thread spins
