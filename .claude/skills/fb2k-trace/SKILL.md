@@ -88,7 +88,9 @@ traces older than a day deleted. **Delete each ETL once summarized**, by its lit
 writes it the moment the recorder runs (time, profile, seconds) and removes it when the run ends,
 however it ends. (A task installed before 2026-12-08 has no marker: the user reruns
 `record\dev-setup.cmd` as administrator once; until then, ~8 s and hope.) The task runs as SYSTEM:
-it never starts the player itself - the launcher does, on its hidden desktop, as the user.
+it never starts the player itself - the launcher does, on its hidden desktop, as the user. For the
+sandbox that launcher is the component repo's `python -I tools/soak/foc_perf.py trace-start [none]`
+(`none` parks ours: foobar2000 alone, the baseline) - it prints the `--startup` command to run.
 `FbTrace … --startup` reads it from the process's creation (section 5b); `--wakes` prints when
 the process started, and `--window` parts start-up from what follows. Compare against the same run
 with ours parked. A hang longer than the trace needs a trigger instead (the flight recorder).
