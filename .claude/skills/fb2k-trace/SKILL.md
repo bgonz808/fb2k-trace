@@ -81,7 +81,9 @@ so and ask them to run it - never trigger a UAC prompt yourself.
    complete, size limit reached, events lost, refused (why) or failed.
 
 Limits held by the task: 1 GB a trace, disk and memory headroom to start, 2 minutes between traces,
-traces older than a day deleted. **Delete each ETL once summarized**, by its literal path.
+traces older than a day deleted - and **a new trace deletes every earlier one but the last**: at most
+two exist at once, so read each trace before the request after next (a batch of six read at the
+end lost four, 2026-12-07). **Delete each ETL once summarized**, by its literal path.
 
 **Start-up, the whole of it:** ask for the trace first; start the program only once
 `%ProgramData%\foo_out_chromecast-dev\trace\out\recording.txt` is newer than the request - the task
