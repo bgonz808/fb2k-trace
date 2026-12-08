@@ -28,6 +28,15 @@ using Microsoft.Windows.EventTracing.Memory;
 using Microsoft.Windows.EventTracing.Processes;
 using Microsoft.Windows.EventTracing.Symbols;
 
+if (args.Length >= 1 && args[0] == "--fb2k-symbols")
+{
+    if (args.Length < 3)
+    {
+        Console.Error.WriteLine("usage: FbTrace --fb2k-symbols <version, e.g. 2.26.3> <x64|x86|arm64ec>");
+        return 2;
+    }
+    return await Symbols.FetchFb2kAsync(args[1], args[2]);  // (Symbols.cs: foobar2000's published PDBs)
+}
 if (args.Length < 2)
 {
     Console.Error.WriteLine("usage: FbTrace <trace.etl> <pid> [folder with our DLLs and PDBs] [--no-ms-symbols]");
@@ -41,7 +50,7 @@ if (args.Contains("--resources"))
 }
 if (args.Contains("--wakes"))
 {
-    return Wakes.Run(path, pid, args);  // (Wakes.cs: why each thread ran, and the UI thread's stalls)
+    return await Wakes.Run(path, pid, args);  // (Wakes.cs: why each thread ran, and the UI thread's stalls)
 }
 if (args.Contains("--gpu"))
 {
@@ -58,11 +67,6 @@ var ours = ourFolder != null
     ? Directory.GetFiles(ourFolder, "*.dll").ToDictionary(f => Path.GetFileName(f), f => f, StringComparer.OrdinalIgnoreCase)
     : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 var generic = new[] { "ntoskrnl", "ntdll", "kernelbase", "kernel32", "ucrtbase", "vcruntime140", "msvcp140", "hal" };
-var cacheRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                             "foo_out_chromecast-dev", "symbols");
-var downloads = Path.Combine(cacheRoot, "downloads");  // PDBs, only until transcoded
-var symcache = Path.Combine(cacheRoot, "symcache");
-const long CacheMost = 2L << 30;
 
 var clock = Stopwatch.StartNew();
 using var trace = TraceProcessor.Create(path, new TraceProcessorSettings { AllowLostEvents = true });
@@ -94,56 +98,12 @@ if (windowAt >= 0)
 {
     Console.WriteLine($"window: {windowFrom:F1}-{(windowTo == double.MaxValue ? "end" : windowTo.ToString("F1"))} s into the trace: {faults.Count} page-fault events of process {pid}");
 }
-var named = false;
-if (msSymbols)
-{
-    // Looked up: only Microsoft's images that this process's stacks pass through. Every other
-    // image - not Microsoft's (any image of that name), or not in these stacks - is left out.
-    var stacks = lifetimes.SelectMany(c => new[] { c.CommitEvent?.Stack, c.DecommitEvent?.Stack }).Concat(faults.Select(e => e.Stack))
-        .Concat(threads.Result.Threads.Where(t => t.ProcessId == pid).Select(t => t.CreateStack))
-        .Concat(genericEvents?.Result.Events.Where(e => e.ProcessId == pid).Select(e => e.Stack) ?? Enumerable.Empty<IStackSnapshot?>());
-    var used = stacks.Where(st => st != null).SelectMany(st => st!.Frames).Select(f => f.Image).Where(i => i != null)
-        .Select(i => i!.FileName).Where(n => !string.IsNullOrEmpty(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-    var images = processes.Result.Processes.SelectMany(p => p.Images).Where(i => !string.IsNullOrEmpty(i.FileName)).ToList();
-    var notMicrosofts = images.Where(i => !Microsofts(i)).Select(i => i.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-    var wanted = used.Where(n => !notMicrosofts.Contains(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-    var others = images.Select(i => i.FileName).Where(n => !wanted.Contains(n)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    try
-    {
-        Directory.CreateDirectory(symcache);
-        var loading = Stopwatch.StartNew();
-        object? last = null;
-        await symbols.Result.LoadSymbolsAsync(new SymCachePath(symcache),
-                                              new RawSymbolPath($"srv*{downloads}*https://msdl.microsoft.com/download/symbols"),
-                                              new Progress<SymbolLoadingProgress>(p => last = p),
-                                              target != null ? new[] { target.ImageName } : null, others);
-        named = true;
-        var fetched = Directory.Exists(downloads)
-            ? Directory.GetDirectories(downloads).Select(Path.GetFileName).Where(n => n != null && n.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)).ToList()
-            : new List<string?>();
-        Console.WriteLine($"(Microsoft symbols for {target?.ImageName ?? "every process"}: {loading.Elapsed.TotalSeconds:F1} s; " +
-                          $"{wanted.Count} Microsoft images in these stacks looked up, {others.Length} others left out; fetched now: {(fetched.Count == 0 ? "none" : string.Join(" ", fetched))})");
-        if (last != null)
-            Console.WriteLine("(lookup: " + string.Join(", ", last.GetType().GetProperties().Select(p => $"{p.Name} {p.GetValue(last)}")) + ")");
-    }
-    catch (InvalidOperationException)
-    {
-        Console.WriteLine("(no symbol data in this trace - recorded without the images' identities: only our frames named, from our PDBs)");
-    }
-}
-
-// Made by Microsoft: by the image's version resource, or (without one) by living in Windows and
-// not in the driver store (vendors' drivers live there).
-static bool Microsofts(IImage image)
-{
-    string? maker = null;
-    try { maker = image.CompanyName; } catch (InvalidOperationException) { }
-    if (!string.IsNullOrEmpty(maker)) return maker.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase);
-    var where = image.Path ?? "";
-    var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-    return where.StartsWith(windows, StringComparison.OrdinalIgnoreCase) &&
-           !where.Contains(@"\DriverStore\", StringComparison.OrdinalIgnoreCase);
-}
+// Names for the frames of this process's stacks (Symbols.cs): Microsoft's images from Microsoft's
+// server (unless --no-ms-symbols), foobar2000's from its fetched PDBs; every other image left out.
+var stacks = lifetimes.SelectMany(c => new[] { c.CommitEvent?.Stack, c.DecommitEvent?.Stack }).Concat(faults.Select(e => e.Stack))
+    .Concat(threads.Result.Threads.Where(t => t.ProcessId == pid).Select(t => t.CreateStack))
+    .Concat(genericEvents?.Result.Events.Where(e => e.ProcessId == pid).Select(e => e.Stack) ?? Enumerable.Empty<IStackSnapshot?>());
+var named = await Symbols.LoadAsync(symbols.Result, processes.Result.Processes, target, stacks, msSymbols);
 
 // A stack as the frames outside the allocators: (module, offset, name if the trace named it).
 List<(string module, long offset, string? function)> Frames(IStackSnapshot? stack)
@@ -263,28 +223,4 @@ string StartOf(IThread thread)
 // Who made a thread: the creating stack's frames past the kernel's and the loader's own.
 List<(string module, long offset, string? function)> CreatorFrames(IStackSnapshot? stack) => Frames(stack);
 
-// The PDBs were transcoded: only the symcache is kept, and kept under its cap.
-if (Directory.Exists(downloads))
-{
-    try { Directory.Delete(downloads, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-}
-if (Directory.Exists(cacheRoot))
-{
-    Console.WriteLine($"(symbol cache: {Trim(cacheRoot, CacheMost) / 1048576.0:F0} MB of {CacheMost >> 20})");
-}
 return 0;
-
-// The cache kept to `most` bytes: the files used longest ago go first. What it holds after.
-static long Trim(string root, long most)
-{
-    var files = new DirectoryInfo(root).EnumerateFiles("*", SearchOption.AllDirectories)
-        .OrderBy(f => f.LastAccessTimeUtc > f.LastWriteTimeUtc ? f.LastAccessTimeUtc : f.LastWriteTimeUtc).ToList();
-    var total = files.Sum(f => f.Length);
-    foreach (var file in files)
-    {
-        if (total <= most) break;
-        var size = file.Length;
-        try { file.Delete(); total -= size; } catch (IOException) { } catch (UnauthorizedAccessException) { }
-    }
-    return total;
-}

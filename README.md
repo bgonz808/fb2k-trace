@@ -28,7 +28,10 @@ administrator once; everything after runs as the user, with no prompt on the scr
     Microsoft (ours and other plugins' names stay on this machine); each PDB transcoded once to
     a compact symcache and deleted, the cache under 2 GB in
     `%LOCALAPPDATA%\foo_out_chromecast-dev\symbols`, its size reported every run. Ours: from the
-    PDB beside each DLL (llvm-symbolizer). foobar2000 and other vendors' modules: module+offset.
+    PDB beside each DLL (llvm-symbolizer). foobar2000's: from the PDBs its developer publishes,
+    fetched once per version (`FbTrace --fb2k-symbols <version> <x64|x86|arm64ec>`), each image
+    let into the lookup only when a local PDB's identity matches the trace's (so it is never
+    asked of Microsoft's server). Other vendors' modules: module+offset (Symbols.cs).
     First touches under the kernel's ETW writer (`ntoskrnl!Etwp*`) are the recorder's own
     memory buffers, zeroed as events fill them on whichever thread writes the event - ours write
     many. They are counted apart, not as anyone's churn (one trace: 28.9 MB of 142.3 MB, 23 MB
@@ -37,8 +40,11 @@ administrator once; everything after runs as the user, with no prompt on the scr
     wake of the process's threads by what ended its wait (which thread and from where, another
     process, or a timer or device) and where it waited; empty wakes (ran under `--empty-us`, then
     waited again); the UI thread's long runs (with the samples inside them), long waits and who
-    ended them, and waits for a processor; the threads of other processes it woke.
-    `[--window <from>-<to>] [--empty-us 50] [--ui-ms 16] [--ui <tid>] [--top 12] [--depth 4]`.
+    ended them, and waits for a processor; waits inside window and graphics calls (`SendMessage`
+    and the calls that send behind the caller's back, window-manager locks, GDI) with what they
+    waited for and who ended them; the threads of other processes it woke.
+    `[--window <from>-<to>] [--empty-us 50] [--ui-ms 16] [--ui <tid>] [--send-ms 15.6] [--top 12]
+    [--depth 4]`. `tests/probes/send_probe.py` is a known workload to check it against.
   - The Python tools (`src/fb2k_trace`, standard library only) run in uv's environment: `uv sync`
     once, then `uv run fb2k-census`, `uv run fb2k-ms-modules --pid N` (the Microsoft modules a
     process has loaded: whose symbols may come from Microsoft), `uv run fb2k-trace-stacks`.

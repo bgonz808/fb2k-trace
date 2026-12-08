@@ -95,6 +95,8 @@ from what follows. Compare against the same run with ours parked.
 FbTrace: `dotnet analyze/FbTrace/bin/Release/net8.0/FbTrace.dll <x.etl> <pid> [folder with our DLL
 and its PDB] [mode]` - build it with `dotnet build -c Release` in `analyze/FbTrace`. The folder
 must hold the **exact** DLL that ran (compare hashes) with its PDB, or our frames stay unnamed.
+`--no-ms-symbols` skips Microsoft's server (foobar2000's fetched names still load);
+`FbTrace --fb2k-symbols <version> <arch>` fetches foobar2000's (section 7).
 
 ## 5. Reading `--wakes`
 
@@ -111,9 +113,20 @@ must hold the **exact** DLL that ran (compare hashes) with its PDB, or our frame
   - *runs of `--ui-ms` or longer* (default 16, a frame), with the CPU samples inside: what it did;
   - *waits of `--ui-ms` or longer* other than for its messages, and **who ended them** - if one of
     our threads ended a long UI wait, the UI waited on us (a lock, a join at stop, a synchronous
-    call);
+    call, a `SendMessage` to a window our thread owns);
   - *woken by this process's other threads* - posted work and callbacks: each costs the UI a wake;
   - *ready but not running* - waiting for a processor (CPU starvation: what else ran then?).
+- **"waits inside window and graphics calls"** (every thread): a wait whose first user-mode frame
+  is in `win32u` and is not the thread's own message wait (`GetMessage`, `PeekMessage`,
+  `MsgWaitForMultipleObjects`, `WaitMessage` - those are rest). The call is named by its outermost
+  `user32` frame (`SendMessageW`, `SetWindowPos`...). What it waited *for*, from the kernel's
+  reason: *another thread's window* (a send, or a call that sends behind the caller's back to a
+  window another thread owns), *a lock in the window manager* (whoever held it ended the wait), or
+  *the kernel* (GDI, the graphics kernel). All counted, with a band at 1 ms; those of `--send-ms`
+  (default 15.6, a timer tick) or longer listed with who ended them and the call site. Needs
+  `user32`/`win32u` names: without them the line says "not told apart", never guesses.
+  Proved 2026-12-07 with `tests/probes/send_probe.py` (24 sends blocked 50 ms, 96 quick, posts):
+  exactly the 24 listed, the quick ones only counted, the window thread's `GetMessage` as rest.
 - **"threads of other processes woken"**: work we cause elsewhere counts as ours.
 
 ## 6. Pitfalls already paid for
@@ -123,11 +136,19 @@ must hold the **exact** DLL that ran (compare hashes) with its PDB, or our frame
   Its ~1 wake a second (a pool thread, so unnamed, waiting in `resource_sampler::take`) is the
   trace's cost, not idle's. Idle with no trace: zero wakes of ours.
 - **foobar2000's own idle is not zero:** in the sandbox, stopped, it wakes ~31 times a second -
-  21 of them the stock UPnP output (`foo_out_upnp`) polling its sockets every ~110 ms, half of them
-  empty. That is the baseline to subtract, not ours to fix (2026-12-07).
+  21 of them the stock UPnP output (`foo_out_upnp.dll!PP::waitForFD::waitPoll`, a `select` with a
+  timeout) polling its sockets every ~110 ms, half of them empty. That is the baseline to
+  subtract, not ours to fix (2026-12-07).
 - **Start-up stalls on Defender:** the UI thread's long waits at start-up (8 over 16 ms, longest
-  73.5 ms) were ended by `MsMpEng.exe` - files being scanned as they open. Compare against
-  foobar2000 alone before charging start-up time to a component.
+  73.5 ms) were ended by `MsMpEng.exe` scanning each component DLL as it loads
+  (`component_manager::on_app_init <- CComponentLoader::Finalize <- CComponentModule::Load <-
+  shared.dll!uLoadLibrary`). Compare against foobar2000 alone before charging start-up to one.
+- **Other programs hold the window manager's locks:** on this machine `HDJSeriesCPL.exe` (the
+  Hercules DJ control panel) and `procexp64.exe` ended short `WrResource` waits inside window
+  calls of every process traced - ours included (`GetGuiResources` in the Resources sampler).
+  Sub-millisecond so far; a long one would show in the window-calls list, ended by them.
+- **win32u's stubs have two names** (`NtUser...` and `ZwUser...` at one address); either comes
+  back from the symbols. FbTrace normalizes them; anything matching stub names must too.
 - **Recorder's own memory:** first touches under `ntoskrnl!Etwp*` are the ETW buffers being filled
   on whichever thread writes an event - FbTrace counts them apart (needs Microsoft's symbols). Never
   claim "our" first touches without that split.
@@ -169,13 +190,23 @@ must hold the **exact** DLL that ran (compare hashes) with its PDB, or our frame
 - `uv run fb2k-ms-modules --pid N` lists which loaded modules are Microsoft's.
 - Never set `_NT_SYMBOL_PATH` globally: every debugger and profiler on the machine would then fetch
   symbols for every module. FbTrace passes its path itself.
-- Unpack with Windows' own `tar -xf <archive>.7z` (its libarchive reads 7z).
+- **Fetching foobar2000's:** `FbTrace --fb2k-symbols <version> <x64|x86|arm64ec>` downloads that
+  version's archive from foobar2000.org, unpacks it with Windows' own `tar` (its libarchive reads
+  7z) and deletes the archive. 2.26.3 x64 (2026-12-07): 11 PDBs, 232 MB - `foobar2000.exe`,
+  `shared.dll`, `sqlite3.dll` and the bundled components (`foo_ui_std`, `foo_out_upnp`,
+  `foo_input_std`, `foo_dsp_std`, `foo_converter`, `foo_fileops`, `foo_freedb2`, `foo_unpack`).
+  A trace of a version not fetched says so and names the command.
+- **How one lookup stays safe:** TraceProcessing loads symbols once per trace, so Microsoft's server
+  and foobar2000's folder share a path. FbTrace reads each local PDB's own identity (its info and
+  DBI streams) first and lets an image into the lookup only when they match the trace's; the
+  local folder comes first, so a matched image is found there and never reaches the server. Every
+  other non-Microsoft image is excluded. The run says how many of each were named
+  ("(names: N Microsoft images from Microsoft's server; M of foobar2000 2.26.3's images ...)").
 - The whole symbol folder stays under 2 GB (FbTrace trims it, oldest first).
-- **State (2026-12-07):** FbTrace names Microsoft's frames and ours. foobar2000's PDBs are not wired
-  in yet (planned: a local-only lookup, matched by identity) - until then its frames are
-  module+offset. Release builds ship no PDB and none are archived yet, so a trace of a *released*
-  build cannot name our frames: keep each release's PDBs (x86, x64, ARM64EC) privately, outside
-  the package (planned in BuildRelease).
+- **State (2026-12-07):** FbTrace names Microsoft's frames, foobar2000's (fetched versions) and
+  ours, in every mode. Release builds ship no PDB and none are archived yet, so a trace of a
+  *released* build cannot name our frames: keep each release's PDBs (x86, x64, ARM64EC) privately,
+  outside the package (planned in BuildRelease).
 
 ## 8. Rules
 

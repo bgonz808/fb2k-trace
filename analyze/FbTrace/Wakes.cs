@@ -39,10 +39,19 @@ static class Wakes
         public string Reason = "";
         public string Site = "";
         public string ReadiedFrom = "";
+        public string? Call;  // the window call it waited in (user32!SendMessageW...), "?" when unnamed
+        public bool Rest;      // waiting for its own messages (GetMessage, MsgWaitForMultipleObjects...)
     }
 
     static readonly string[] Generic =
         { "ntoskrnl", "ntdll", "kernelbase", "kernel32", "ucrtbase", "vcruntime140", "msvcp140", "hal", "win32u" };
+
+    // A thread's own message waits: rest, not a stall.
+    static readonly HashSet<string> Retrieval = new(StringComparer.Ordinal)
+    {
+        "NtUserGetMessage", "NtUserPeekMessage", "NtUserMsgWaitForMultipleObjectsEx", "NtUserWaitMessage",
+        "NtUserRealInternalGetMessage", "NtUserRealWaitMessageEx", "NtUserWaitForMsgAndEvent",
+    };
 
     static double Ms(TraceTimestamp t) => (double)t.RelativeTimestamp.TotalMilliseconds;
 
@@ -58,7 +67,7 @@ static class Wakes
     static double Quantile(List<double> sorted, double q) =>
         sorted.Count == 0 ? double.NaN : sorted[Math.Min(sorted.Count - 1, (int)(q * sorted.Count))];
 
-    public static int Run(string path, int pid, string[] args)
+    public static async Task<int> Run(string path, int pid, string[] args)
     {
         var ourFolder = args.Length > 2 && !args[2].StartsWith("--") ? args[2] : null;
         var ours = ourFolder != null
@@ -66,6 +75,7 @@ static class Wakes
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var emptyUs = Number(args, "--empty-us", 50);
         var uiMs = Number(args, "--ui-ms", 16);
+        var sendMs = Number(args, "--send-ms", 15.6);  // (the default timer tick: a wait that long missed one)
         var top = (int)Number(args, "--top", 12);
         var depth = (int)Number(args, "--depth", 4);
         var (from, to) = (0.0, double.MaxValue);
@@ -80,12 +90,17 @@ static class Wakes
         var sampling = trace.UseCpuSamplingData();
         var processes = trace.UseProcesses();
         var threads = trace.UseThreads();
+        var symbols = trace.UseSymbols();
         trace.Process();
 
         var process = processes.Result.Processes.FirstOrDefault(p => p.Id == pid);
         var activity = scheduling.Result.ThreadActivity;
+        var named = await Symbols.LoadAsync(symbols.Result, processes.Result.Processes, process,
+                                            activity.Where(x => x.Process?.Id == pid).SelectMany(x => new[] { x.SwitchIn.Stack, x.ReadyThreadStack }),
+                                            !args.Contains("--no-ms-symbols"));
 
-        // Our frames' names, looked up once for every stack shown.
+        // Frames' names: Microsoft's and foobar2000's from the loaded symbols, ours looked up once
+        // (llvm-symbolizer) for every stack shown.
         var names = new Dictionary<(string, long), string>();
         List<(string module, long offset)> Frames(IStackSnapshot? stack)
         {
@@ -97,10 +112,40 @@ static class Wakes
                 var module = image?.FileName ?? "?";
                 if (Generic.Any(g => module.StartsWith(g, StringComparison.OrdinalIgnoreCase))) continue;
                 if (module.EndsWith(".sys", StringComparison.OrdinalIgnoreCase)) continue;
-                frames.Add((module, image != null ? frame.Address.Value - image.AddressRange.BaseAddress.Value : frame.Address.Value));
+                var offset = image != null ? frame.Address.Value - image.AddressRange.BaseAddress.Value : frame.Address.Value;
+                if (named && frame.Symbol?.FunctionName is { } function) names[(module, offset)] = function;
+                frames.Add((module, offset));
                 if (frames.Count == depth) break;
             }
             return frames;
+        }
+
+        // The window call a wait happened in, from the first user-mode frame of the stack it resumed
+        // in: not win32u - no window call; a message wait - rest; any other - the outermost user32
+        // frame names the call (SendMessageW, SetWindowPos...). "?" when win32u is not named.
+        (string? call, bool rest) WindowCall(IStackSnapshot? stack)
+        {
+            if (stack == null) return (null, false);
+            string? syscall = null, api = null;
+            foreach (var frame in stack.Frames)
+            {
+                if ((ulong)frame.Address.Value >= 0xFFFF800000000000UL) continue;  // the kernel's
+                var module = frame.Image?.FileName ?? "";
+                var function = named ? frame.Symbol?.FunctionName : null;
+                if (syscall == null)
+                {
+                    if (!module.Equals("win32u.dll", StringComparison.OrdinalIgnoreCase)) return (null, false);
+                    syscall = function ?? "?";
+                    continue;
+                }
+                if (!module.Equals("user32.dll", StringComparison.OrdinalIgnoreCase)) break;
+                api = function ?? api;
+            }
+            if (syscall == null) return (null, false);
+            // win32u's PDB names each stub twice at one address (NtUser... and ZwUser...): either may come back.
+            var stub = syscall.StartsWith("Zw", StringComparison.Ordinal) ? "Nt" + syscall[2..] : syscall;
+            if (Retrieval.Contains(stub)) return (stub, true);
+            return (syscall == "?" ? "?" : api != null ? $"user32!{api}" : $"win32u!{syscall}", false);
         }
         var pending = new List<List<(string module, long offset)>>();
         string Later(IStackSnapshot? stack)
@@ -165,6 +210,7 @@ static class Wakes
                 {
                     if (open != null) wakes.Add(open);
                     var cause = CauseOf(act, out var byOurs);
+                    var (call, rest) = WindowCall(act.SwitchIn.Stack);
                     open = new Wake
                     {
                         Thread = thread.Key,
@@ -175,6 +221,8 @@ static class Wakes
                         Reason = before?.WaitReason?.ToString() ?? "?",
                         Site = Later(act.SwitchIn.Stack),
                         ReadiedFrom = byOurs && cause != "itself" ? Later(act.ReadyThreadStack) : "",
+                        Call = rest ? null : call,
+                        Rest = rest,
                     };
                 }
                 open.RunUs += (double)act.Duration.TotalMicroseconds;
@@ -262,18 +310,57 @@ static class Wakes
                 Console.WriteLine($"  {run.StartMs / 1000,8:F2} s  ran {run.RunUs / 1000,6:F1} ms  after {run.Cause}" +
                                   (inside.Count > 0 ? "\n             " + string.Join("\n             ", inside) : "  (no samples inside)"));
             }
-            // Waits for its messages are its rest; any other long wait is the window not answering.
-            var blocked = uiWakes.Where(w => w.WaitedMs >= uiMs && w.Reason != nameof(KernelWaitReason.WrUserRequest)).ToList();
-            Console.WriteLine($"waits of {uiMs:F0} ms or longer (other than for its messages): {blocked.Count} (longest {(blocked.Count > 0 ? blocked.Max(w => w.WaitedMs) : 0):F1} ms)");
-            foreach (var g in blocked.GroupBy(w => (w.Cause, w.Reason, w.Site)).OrderByDescending(g => g.Sum(w => w.WaitedMs)).Take(top))
+            // Waits for its messages are its rest; any other long wait - a lock, an event, a window
+            // call blocked on another thread's window - is the window not answering. Without win32u's
+            // names a window call cannot be told from rest: those are counted apart, not listed.
+            bool Blocked(Wake w) => w.WaitedMs >= uiMs && !w.Rest && w.Call != "?" &&
+                                    (w.Reason != nameof(KernelWaitReason.WrUserRequest) || w.Call != null);
+            var blocked = uiWakes.Where(Blocked).ToList();
+            var unsure = uiWakes.Count(w => w.WaitedMs >= uiMs && w.Call == "?");
+            Console.WriteLine($"waits of {uiMs:F0} ms or longer (other than for its messages): {blocked.Count} (longest {(blocked.Count > 0 ? blocked.Max(w => w.WaitedMs) : 0):F1} ms)" +
+                              (unsure > 0 ? $"; {unsure} in window calls not told apart (win32u unnamed)" : ""));
+            foreach (var g in blocked.GroupBy(w => (w.Cause, w.Reason, w.Call, w.Site)).OrderByDescending(g => g.Sum(w => w.WaitedMs)).Take(top))
             {
-                Console.WriteLine($"  {g.Count(),5} x, {g.Sum(w => w.WaitedMs),8:F1} ms in all, longest {g.Max(w => w.WaitedMs):F1} ms  ended by {g.Key.Cause}, {g.Key.Reason}; waiting in {Show(g.Key.Site)}");
+                Console.WriteLine($"  {g.Count(),5} x, {g.Sum(w => w.WaitedMs),8:F1} ms in all, longest {g.Max(w => w.WaitedMs):F1} ms  ended by {g.Key.Cause}, " +
+                                  $"{g.Key.Call ?? g.Key.Reason}; waiting in {Show(g.Key.Site)}");
             }
             var byOurs = uiWakes.Count(w => w.Cause.StartsWith("thread ", StringComparison.Ordinal));
             Console.WriteLine($"woken by this process's other threads: {byOurs / seconds:F1} a second (posted work, callbacks)");
             var readyWaits = uiWakes.Select(w => w.ReadyMs).OrderBy(r => r).ToList();
             Console.WriteLine($"ready but not running: p50 {Quantile(readyWaits, 0.5):F2} ms, p99 {Quantile(readyWaits, 0.99):F2} ms, " +
                               $"longest {readyWaits[^1]:F1} ms; {readyWaits.Count(r => r >= 4)} wakes waited 4 ms or more for a processor");
+        }
+
+        // == Waits inside window and graphics calls (win32u), other than for the thread's own
+        // messages: another thread's window answering (SendMessage, and the calls that send behind
+        // the caller's back to a window another thread owns: SetWindowPos, ShowWindow, SetParent,
+        // DestroyWindow, SetFocus...), a lock in the window manager (whoever held it ended the wait),
+        // or the graphics kernel. All counted; those of --send-ms (a timer tick) or longer listed.
+        static string WaitedFor(string reason) => reason switch
+        {
+            nameof(KernelWaitReason.WrUserRequest) => "for another thread's window",
+            nameof(KernelWaitReason.WrResource) or nameof(KernelWaitReason.WrPushLock) or nameof(KernelWaitReason.WrMutex)
+                or nameof(KernelWaitReason.WrFastMutex) or nameof(KernelWaitReason.WrGuardedMutex) => "for a lock in the window manager",
+            _ => $"in the kernel ({reason})",
+        };
+        var calls = wakes.Where(w => w.Call is { } c && c != "?").ToList();
+        var unnamedCalls = wakes.Count(w => w.Call == "?");
+        if (calls.Count == 0 && unnamedCalls > 0)
+        {
+            Console.WriteLine($"window calls: not told apart from message waits - win32u's frames have no names ({unnamedCalls} waits)");
+        }
+        else if (calls.Count > 0)
+        {
+            var tick = calls.Where(w => w.WaitedMs >= sendMs).ToList();
+            var forWindows = calls.Count(w => w.Reason == nameof(KernelWaitReason.WrUserRequest));
+            Console.WriteLine($"== waits inside window and graphics calls: {calls.Count / seconds:F1} a second " +
+                              $"({forWindows / seconds:F1} for another thread's window); {calls.Count(w => w.WaitedMs >= 1)} of 1 ms or longer, " +
+                              $"{tick.Count} of {sendMs:F1} ms or longer (longest {calls.Max(w => double.IsNaN(w.WaitedMs) ? 0 : w.WaitedMs):F1} ms)");
+            foreach (var g in tick.GroupBy(w => (w.ThreadName, w.Call, w.Reason, w.Cause, w.Site)).OrderByDescending(g => g.Sum(w => w.WaitedMs)).Take(top))
+            {
+                Console.WriteLine($"  {g.Count(),5} x, {g.Sum(w => w.WaitedMs),8:F1} ms in all, longest {g.Max(w => w.WaitedMs):F1} ms  " +
+                                  $"{g.Key.ThreadName}: {g.Key.Call} waited {WaitedFor(g.Key.Reason)}, ended by {g.Key.Cause}; called from {Show(g.Key.Site)}");
+            }
         }
 
         // == Other processes' threads this one woke.
