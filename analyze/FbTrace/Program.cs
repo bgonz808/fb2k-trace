@@ -52,6 +52,10 @@ if (args.Contains("--resources"))
 {
     return Resources.Run(path, pid);  // (Resources.cs: our sampler's events and the context switches)
 }
+if (args.Contains("--startup"))
+{
+    return await Startup.Run(path, pid, args);  // (Startup.cs: the start-up timeline, the herd, births, CPU by component)
+}
 if (args.Contains("--wakes"))
 {
     return await Wakes.Run(path, pid, args);  // (Wakes.cs: why each thread ran, and the UI thread's stalls)

@@ -83,13 +83,20 @@ so and ask them to run it - never trigger a UAC prompt yourself.
 Limits held by the task: 1 GB a trace, disk and memory headroom to start, 2 minutes between traces,
 traces older than a day deleted. **Delete each ETL once summarized**, by its literal path.
 
-**Start-up:** ask for the trace first, start the sandbox ~8 s later (the recorder takes a few seconds
-to come up). `--wakes` prints when the process started inside the trace; `--window` parts start-up
-from what follows. Compare against the same run with ours parked.
+**Start-up, the whole of it:** ask for the trace first; start the program only once
+`%ProgramData%\foo_out_chromecast-dev\trace\out\recording.txt` is newer than the request - the task
+writes it the moment the recorder runs (time, profile, seconds) and removes it when the run ends,
+however it ends. (A task installed before 2026-12-08 has no marker: the user reruns
+`record\dev-setup.cmd` as administrator once; until then, ~8 s and hope.) The task runs as SYSTEM:
+it never starts the player itself - the launcher does, on its hidden desktop, as the user.
+`FbTrace … --startup` reads it from the process's creation (section 5b); `--wakes` prints when
+the process started, and `--window` parts start-up from what follows. Compare against the same run
+with ours parked. A hang longer than the trace needs a trigger instead (the flight recorder).
 
 | Question | Profile | Analysis |
 |---|---|---|
 | Why does a thread run? Needless switches? Idle not idle? UI stalls? | `cpu` | `FbTrace … --wakes` |
+| What does start-up cost, who spends it, a herd, when is the UI ready? | `cpu` (started before the program) | `FbTrace … --startup` |
 | CPU by thread from our own sampler, context switches | any (our provider is in every profile) | `FbTrace … --resources` |
 | Who commits, frees and first-touches memory? Fault storms? | `faults` | `FbTrace x.etl <pid> <our folder>` |
 | What is still held after a cast stops? | `retained` (span cast, stop, after) | `FbTrace … --retained` |
@@ -134,7 +141,35 @@ must hold the **exact** DLL that ran (compare hashes) with its PDB, or our frame
   exactly the 24 listed, the quick ones only counted, the window thread's `GetMessage` as rest.
 - **"threads of other processes woken"**: work we cause elsewhere counts as ours.
 
+## 5b. Reading `--startup`
+
+`[--for <s>] [--slice-ms 50] [--ready-ms 200]`, from the process's creation:
+- **The timeline** (quiet slices - under 2 % busy, nothing born or loaded - left out): CPU used,
+  the **peak of its threads runnable at once** (ready or running) against the processors there are
+  - over that count is a *herd*, marked - the longest wait for a processor, threads born, images
+  loaded, how long the UI thread ran.
+- **Threads born:** by the stack that made them when the profile records creation stacks (the `cpu`
+  profile does from 2026-12-08, `ThreadCreate`, once the task is reinstalled), else by the function
+  each started in (`TppWorkerThread` is the thread pool; `thread_start` the C runtime's - whose,
+  only the creation stack says).
+- **CPU by component:** each sample charged to the first module on its stack that is neither
+  Microsoft's nor a driver's (the driver store) - a DLL's initialization is the DLL's, a device
+  the UI creates is the UI's. "(Microsoft's only)" groups (the loader, window creation) show their
+  own frames. Ours always gets a line.
+- **The UI thread:** "ready for input" is when it first waited `--ready-ms` or more for its
+  messages; its longest run; its longest other wait and who ended it.
+
+First reading (2026-12-07, the sandbox, idle start, a machine busy building): 1.35 s CPU, nearly all
+in the first 1.3 s; at most 5 of 20 processors' worth runnable (no herd); ready for input 1.25 s
+after creation; the loader 332 samples, foo_ui_std 400 (its windows and list painting - and calls
+into an NVIDIA user-mode driver module, `nvdlistx.dll`, at start: foobar2000's own UI touching the
+discrete card's driver - to check against the "never wake the dGPU" rule), foo_out_upnp 69 (device
+discovery), components loaded through `shared.dll!uLoadLibrary` 67; ours 14.
+
 ## 6. Pitfalls already paid for
+
+- **Never trace while anything builds:** WPR's save waited ~200 s behind a three-architecture
+  build - a 35 s trace became 239 s and 763 MB (2026-12-07). Ask what is running first.
 
 - **The observer:** foo_out_chromecast's Resources sampler is a thread-pool timer started by its
   provider's enable callback - it runs only while a trace listens (every profile here enables it).

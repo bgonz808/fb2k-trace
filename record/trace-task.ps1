@@ -40,9 +40,17 @@ $memoryReserveGb = 4
 $bufferKb = 1024
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $marker = Join-Path $out 'running.txt'
+# Written the moment the recorder runs, removed when the run ends however it ends: a launcher
+# waits for it (newer than its request) before it starts what it wants traced from the very start.
+$recording = Join-Path $out 'recording.txt'
+
+function Write-Recording {
+  Set-Content -LiteralPath $recording -Value ('{0} {1} {2}' -f (Get-Date -Format 'o'), $profileName, $seconds)
+}
 
 function Write-Result([string]$text) {
   $line = '{0} {1}' -f (Get-Date -Format 's'), $text
+  Remove-Item -LiteralPath $recording -ErrorAction SilentlyContinue
   Set-Content -LiteralPath (Join-Path $out "result-$stamp.txt") -Value $line
   Set-Content -LiteralPath (Join-Path $out 'latest.txt') -Value $line
 }
@@ -108,6 +116,7 @@ try {
     & $wpr -start "$wprp!$($wprProfiles[$profileName])" | Out-Null
     if ($LASTEXITCODE -ne 0) { Stop-Ours; Write-Result "refused: WPR would not start (exit $LASTEXITCODE; another trace running?)"; exit 4 }
     $began = Get-Date
+    Write-Recording
     Start-Sleep -Seconds $seconds
     $watched = @($out, (Join-Path $env:SystemRoot 'Temp'), (Join-Path $env:SystemRoot 'SystemTemp'), $env:TEMP) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
     $before = @{}
@@ -157,6 +166,7 @@ try {
     if ($LASTEXITCODE -ne 0) { Stop-Ours; Write-Result "refused: xperf would not start the $($session[0]) session (exit $LASTEXITCODE; another trace running?)"; exit 4 }
   }
   $began = Get-Date
+  Write-Recording
   Start-Sleep -Seconds $seconds
   $lost = 0
   foreach ($session in $sessions) {

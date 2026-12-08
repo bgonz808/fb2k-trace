@@ -53,6 +53,7 @@
         <Stack Value="CSwitch"/>
         <Stack Value="ReadyThread"/>
         <Stack Value="SampledProfile"/>
+        <Stack Value="ThreadCreate"/>
       </Stacks>
     </SystemProvider>
     <SystemProvider Id="GpuKernel">

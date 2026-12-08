@@ -45,6 +45,12 @@ administrator once; everything after runs as the user, with no prompt on the scr
     waited for and who ended them; the threads of other processes it woke.
     `[--window <from>-<to>] [--empty-us 50] [--ui-ms 16] [--ui <tid>] [--send-ms 15.6] [--top 12]
     [--depth 4]`. `tests/probes/send_probe.py` is a known workload to check it against.
+    `--startup` (a `cpu` trace started before the program: the task's `out\recording.txt` says
+    when the recorder runs): the start-up from the process's creation - a timeline of CPU,
+    threads runnable at once against the processors (a herd), waits for a processor, threads born
+    and images loaded; threads born by their creating stack (or start function); CPU by component
+    (the first module on a stack that is neither Microsoft's nor a driver's); when the UI thread
+    first waited for its messages. `[--for <s>] [--slice-ms 50] [--ready-ms 200]`.
     `FbTrace --ms-modules <pid>`: a running process's Microsoft-made modules (whose symbols may
     come from Microsoft) - the same rule the lookups use.
   - Building it: `powershell -NoProfile -ExecutionPolicy Bypass -File bootstrap.ps1` gets the

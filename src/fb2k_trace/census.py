@@ -18,6 +18,7 @@ import ctypes.wintypes as wt
 import json
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 
 # A module's range: (base, end, name).
 ModuleRange = tuple[int, int, str]
@@ -126,23 +127,31 @@ def query(info_class: int, size: int = 1 << 20) -> ctypes.Array[ctypes.c_char]:
         return buffer
 
 
-def process_snapshot(pid: int) -> tuple[dict[str, int], dict[int, tuple[int, int]]]:
-    """The process's figures and its threads' (tid -> (context switches, kernel+user 100 ns))."""
+@dataclass(frozen=True, kw_only=True, slots=True)
+class ThreadFigures:
+    """A thread's totals since it started, from the system's process list."""
+
+    switches: int  # context switches into it
+    cpu_100ns: int  # kernel + user time, in 100 ns units
+
+
+def process_snapshot(pid: int) -> tuple[dict[str, int], dict[int, ThreadFigures]]:
+    """The process's figures and each thread's (by its id)."""
     buffer = query(SystemProcessInformation)
     base = ctypes.addressof(buffer)
     offset = 0
     while True:
         info = SYSTEM_PROCESS_INFORMATION.from_address(base + offset)
         if (info.UniqueProcessId or 0) == pid:
-            threads: dict[int, tuple[int, int]] = {}
+            threads: dict[int, ThreadFigures] = {}
             first = base + offset + ctypes.sizeof(SYSTEM_PROCESS_INFORMATION)
             for index in range(info.NumberOfThreads):
                 thread = SYSTEM_THREAD_INFORMATION.from_address(
                     first + index * ctypes.sizeof(SYSTEM_THREAD_INFORMATION)
                 )
-                threads[thread.UniqueThread or 0] = (
-                    thread.ContextSwitches,
-                    thread.KernelTime + thread.UserTime,
+                threads[thread.UniqueThread or 0] = ThreadFigures(
+                    switches=int(thread.ContextSwitches),
+                    cpu_100ns=int(thread.KernelTime + thread.UserTime),
                 )
             figures = {
                 "handles": info.HandleCount,
@@ -326,15 +335,15 @@ def main() -> None:
     groups: defaultdict[str, dict[str, float]] = defaultdict(
         lambda: {"threads": 0, "cswitch": 0.0, "mcycles": 0.0, "cpu_ms": 0.0}
     )
-    for tid, (switches, time_100ns) in after.items():
+    for tid, now in after.items():
         name, cycles = cycles_after.get(tid, (None, None))
         name = name or "[gone]"
         old = before.get(tid)
         old_cycles = (cycles_before.get(tid) or (None, None))[1]
         group = groups[name]
         group["threads"] += 1
-        group["cswitch"] += (switches - (old[0] if old else 0)) / seconds
-        group["cpu_ms"] += (time_100ns - (old[1] if old else 0)) / 10000.0 / seconds
+        group["cswitch"] += (now.switches - (old.switches if old else 0)) / seconds
+        group["cpu_ms"] += (now.cpu_100ns - (old.cpu_100ns if old else 0)) / 10000.0 / seconds
         if cycles is not None:
             group["mcycles"] += (cycles - (old_cycles or 0)) / 1e6 / seconds
     ours = {name: g for name, g in groups.items() if name.startswith(args.ours)}
