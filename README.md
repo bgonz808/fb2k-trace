@@ -127,3 +127,13 @@ something happens (a stutter seen by a component, or on request) - for rare bugs
 A component under scrutiny points here: its repository answers the skill's contract
 (`.claude/skills/fb2k-trace/SKILL.md`, section 0b) - its sandbox, its name, its runner, budgets,
 events and pitfalls. Nothing here names a component.
+
+## Privacy and license
+
+- **Telemetry is off:** FbTrace switches off every .NET EventSource in its process
+  (`EventSourceSupport` in `FbTrace.csproj`, kept off by a test), which is how Microsoft's
+  TraceProcessing library writes its usage telemetry; `bootstrap.ps1` switches off the .NET
+  command line's.
+- **Symbols come from Microsoft's public symbol server** (for Microsoft's modules only) and from
+  foobar2000.org: those servers see the requests, as any download does.
+- Traces stay on this machine. MIT license (`LICENSE`).

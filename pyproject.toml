@@ -3,6 +3,8 @@ name = "fb2k-trace"
 version = "0.1.0a2"
 description = "A live thread census of a running foobar2000 - beside FbTrace, the trace analyzer"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = []
 
