@@ -58,9 +58,18 @@ administrator once; everything after runs as the user, with no prompt on the scr
     machine-wide; Microsoft's `dotnet-install.ps1`, run only when its signature is Microsoft's),
     builds FbTrace and runs `FbTrace.Tests` (xunit v3, on Microsoft.Testing.Platform). Then
     `.dotnet\dotnet.exe analyze\FbTrace\bin\Release\net10.0\FbTrace.dll ...`.
-  - The Python tool (`src/fb2k_trace`, standard library only) runs in uv's environment: `uv sync`
-    once, then `uv run fb2k-census`. Checks: `uv run ruff check`, `uv run mypy`,
-    `uv run bandit -r src`, `uv run pytest`.
+  - The Python tools (`src/fb2k_trace`, standard library only, typed) run in uv's environment:
+    `uv sync` once, then `uv run <tool>`. Checks: `uv run ruff check`, `uv run mypy`,
+    `uv run bandit -r src`, `uv run pytest`. Besides the census below, for any component under
+    scrutiny (a component's own tools import them; foo_out_chromecast's do):
+    - `fb2k_trace.winreads` (`fb2k-winreads`): Windows read directly through ctypes - processes,
+      their figures and handles, a card's memory, power - and `HiddenDesktop`, a desktop never
+      shown, to run a sandbox player with nothing on the user's screen; `terminate` refuses any
+      pattern that names no folder, so it never reaches the user's own player.
+    - `fb2k-threads`: a process's threads - names, wakes, cycles, where each waits (symbols from
+      `fb2k_trace.symbols`); `fb2k_trace.by_component` places each with its component, "ours"
+      being the one named by `by_component.scrutinize`.
+    - `fb2k-faults`: page faults by place, from the working set's watch (no administrator).
   - `fb2k-census` - what a running foobar2000 is doing, thread by thread, without a trace or an
     administrator: `uv run fb2k-census --pid N --seconds 10 --handles` - per thread (its name, or
     the module it started in) context switches a second, cycles a second and CPU time, ours

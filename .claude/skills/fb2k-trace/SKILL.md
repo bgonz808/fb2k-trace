@@ -17,15 +17,19 @@ a schedule (before each release, after each change to a hot path), not only when
 
 ## 0. What comes from where
 
-Two repositories work together; this one does not hold everything the audit runs.
-- **This repository (fb2k-trace):** recording (`record/`: the task, its profile, dev-setup), and
-  the analysis (`analyze/FbTrace`, `fb2k-census`).
-- **The component repository (foo_out_chromecast), checked out beside this one:** the sandbox
-  and the component's own tools - `tools/soak/winreads.py` (the hidden desktop, the process
-  readers, `terminate`), `tools/soak/foc_perf.py` (with `thread_readout.py`, `fault_watch.py`,
-  `symbols.py` and `perf_gate.py` beside it), and the budgets in `docs/measurements/perf-baseline.tsv`.
-  Run those from that checkout (`python -I tools/soak/foc_perf.py ...`); a `tools/soak/...` path
-  below means that repository's, not this one's.
+fb2k-trace audits foobar2000 and whichever component is under scrutiny; everything that is not
+about one component is here.
+- **This repository (fb2k-trace):** recording (`record/`: the task, its profile, dev-setup); the
+  analysis (`analyze/FbTrace`); and the Python package `fb2k_trace` (`uv sync`, then `uv run ...`):
+  `winreads` (the hidden desktop, the process readers, `terminate`; `fb2k-winreads`), the thread
+  readout (`fb2k-threads`), the fault watch (`fb2k-faults`), `symbols`, the census
+  (`fb2k-census`), and `by_component` - each thread placed with its component, "ours" being the
+  component named by `by_component.scrutinize(name, also)` (none named: foobar2000 alone).
+- **The component's own repository:** its scenarios only - what to play, which settings, its own
+  budgets. foo_out_chromecast's: `tools/soak/foc_perf.py` (with `perf_gate.py`, and the budgets
+  in `docs/measurements/perf-baseline.tsv`), which names itself under scrutiny and takes the rest
+  from here. A `tools/soak/...` path below means foo_out_chromecast's; another component brings
+  its own.
 
 ## 1. Where: the sandbox, never the user's player
 
@@ -36,8 +40,8 @@ never time the picture there).
 - **The user's player is untouched:** never clicked, messaged, attached to or configured. Their
   running foobar2000 is read-only: the census, thread readouts and ETW are passive and fine to run;
   anything that sends it a message needs their yes first.
-- **No windows on their screen:** run the sandbox on a hidden desktop - the component repo's
-  `tools/soak/winreads.py`: `HiddenDesktop(name)` (the desktop lives while it is open; the
+- **No windows on their screen:** run the sandbox on a hidden desktop - this repository's
+  `fb2k_trace.winreads`: `HiddenDesktop(name)` (the desktop lives while it is open; the
   player started on it holds it too), `.start(exe, arguments)` starts the player or hands it a
   command line such as `/exit` or `"/command:Chromecast picture test"`. Its readers (`find`,
   `procstat`, `procfacts`, `handles`, all ctypes: ~3 ms a read, no process started) and
