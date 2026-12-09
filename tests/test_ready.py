@@ -1,7 +1,9 @@
 """fb2k-ready: what the audit needs, checked; idempotent; never a prompt for an administrator."""
 
 import os
-import subprocess  # nosec B404  # only its CompletedProcess, for a stand-in
+import shutil
+import subprocess  # nosec B404  # a stand-in's result; PowerShell reading back paths
+import sys
 from pathlib import Path
 
 import pytest
@@ -51,6 +53,8 @@ def test_ready_changes_nothing(
 ) -> None:
     root = repository(tmp_path / "repo")
     monkeypatch.setenv("ProgramData", str(tmp_path / "data"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    (tmp_path / "local" / "fb2k-trace").mkdir(parents=True)
     installed(tmp_path / "data", root)
     sandbox = tmp_path / "x-dev" / "fb2k-helper" / "foobar2000.exe"
     sandbox.parent.mkdir(parents=True)
@@ -58,7 +62,7 @@ def test_ready_changes_nothing(
     before = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*") if p.is_file()}
     for _ in range(2):  # twice the same: idempotent
         done = ready.steps(root, False, sandbox)
-        assert [step.state for step in done] == ["ok", "ok", "ok"]
+        assert [step.state for step in done] == ["ok", "ok", "ok", "ok"]
         assert ready.exit_code(done) == 0
     assert {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*") if p.is_file()} == before
 
@@ -68,16 +72,25 @@ def test_the_recorder_is_the_users_to_install(
 ) -> None:
     root = repository(tmp_path / "repo")
     monkeypatch.setenv("ProgramData", str(tmp_path / "data"))
+    sandbox = tmp_path / "fb2k-helper" / "foobar2000.exe"
+    sandbox.parent.mkdir()
+    sandbox.write_text("exe")
     task[0] = 1  # no such task
-    step = ready.recorder(root, None)
+    step = ready.recorder(root, sandbox)
     assert step.state == "user"
-    assert "dev-setup.ps1" in step.detail and "elevated" in step.detail
+    assert (
+        "dev-setup.ps1" in step.detail and "elevated" in step.detail and "-Sandbox" in step.detail
+    )
+    # No command at all for a sandbox the checks refuse, or none told.
+    for refused in (None, tmp_path / "elsewhere" / "foobar2000.exe"):
+        step = ready.recorder(root, refused)
+        assert step.state == "user" and "dev-setup" not in step.detail
     # Installed, but another version: the user again (a pull changed the recorder).
     task[0] = 0
     installed(tmp_path / "data", root)
     assert ready.recorder(root, None).state == "ok"
     (tmp_path / "data" / "fb2k-trace" / "trace" / "trace-task.ps1").write_text("other")
-    step = ready.recorder(root, tmp_path / "fb2k-helper" / "foobar2000.exe")
+    step = ready.recorder(root, sandbox)
     assert step.state == "user"
     assert "trace-task.ps1" in step.detail and "-Sandbox" in step.detail
 
@@ -113,3 +126,40 @@ def test_a_sandbox_only_where_the_safety_checks_reach(tmp_path: Path) -> None:
 def test_outside_a_checkout_says_so() -> None:
     done = ready.steps(None, True, None)
     assert done[0].state == "user" and "clone" in done[0].detail
+
+
+def test_the_requests_folder_is_made_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert ready.requests(False).state == "missing"
+    assert not (tmp_path / "fb2k-trace").exists()  # a check changes nothing
+    assert ready.requests(True).state == "fixed"
+    assert ready.requests(True).state == "ok"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell's own reading")
+@pytest.mark.parametrize("shell", [s for s in ("powershell", "pwsh") if shutil.which(s)])
+def test_no_path_is_code_in_the_printed_command(shell: str, tmp_path: Path) -> None:
+    """Names Windows allows in a path, each read back by PowerShell as it was: text, never run."""
+    made = tmp_path / "ran.txt"
+    run = f"New-Item -Path '{made}'"
+    names = [
+        f"a$({run})b",
+        "it's",
+        f"x'; {run}; '",
+        f"y\u2019; {run}; \u2018",
+        "`$env:TEMP",
+        "a b & c",
+    ]
+    literals = "\n".join(ready.literal(Path(name)) for name in names)
+    script = tmp_path / "read.ps1"
+    script.write_text(
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + literals, encoding="utf-8-sig"
+    )
+    done = subprocess.run(  # nosec B603  # PowerShell on the script just written
+        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.stdout.decode("utf-8").splitlines() == [str(Path(name)) for name in names]
+    assert not made.exists()

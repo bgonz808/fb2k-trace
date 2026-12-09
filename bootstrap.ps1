@@ -15,6 +15,11 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
 }
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
+# No build servers left running afterwards (the compiler's stays for ten minutes otherwise, and holds
+# .dotnet\ open).
+$env:MSBUILDDISABLENODEREUSE = '1'
+$env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
+$env:UseSharedCompilation = 'false'
 $root = $PSScriptRoot
 $version = (Get-Content -Raw -LiteralPath (Join-Path $root 'global.json') | ConvertFrom-Json).sdk.version
 $folder = Join-Path $root '.dotnet'
@@ -35,9 +40,16 @@ if (-not (Test-Path -LiteralPath (Join-Path $folder "sdk\$version"))) {
   }
 }
 
-& $dotnet build (Join-Path $root 'analyze\FbTrace') -c Release --nologo -v q
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if (-not $NoTests -and (Test-Path -LiteralPath (Join-Path $root 'analyze\FbTrace.Tests'))) {
-  & $dotnet test --project (Join-Path $root 'analyze\FbTrace.Tests') -c Release
-  exit $LASTEXITCODE
+# From this folder, wherever it was started: dotnet finds global.json (the SDK, the test runner) from
+# the current one.
+Push-Location -LiteralPath $root
+try {
+  & $dotnet build (Join-Path $root 'analyze\FbTrace') -c Release --nologo -v q
+  $code = $LASTEXITCODE
+  if ($code -eq 0 -and -not $NoTests -and (Test-Path -LiteralPath (Join-Path $root 'analyze\FbTrace.Tests'))) {
+    & $dotnet test --project (Join-Path $root 'analyze\FbTrace.Tests') -c Release
+    $code = $LASTEXITCODE
+  }
 }
+finally { Pop-Location }
+exit $code

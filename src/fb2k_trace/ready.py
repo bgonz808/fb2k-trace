@@ -13,6 +13,7 @@ Exit: 0 ready; 1 the user is needed (the command printed, or a sandbox); 2 --fix
 
 import argparse
 import os
+import re
 import shutil
 import subprocess  # nosec B404  # fixed programs (schtasks, PowerShell on this checkout's script)
 import sys
@@ -85,12 +86,40 @@ def same_text(one: Path, other: Path) -> bool:
     return one.read_bytes().replace(b"\r\n", b"\n") == other.read_bytes().replace(b"\r\n", b"\n")
 
 
+def literal(path: Path) -> str:
+    """A path as a PowerShell literal: nothing in it is read as code, in the user's elevated window.
+
+    (Single quotes end one, doubled they do not; PowerShell takes the typographic ones as quotes
+    too.)"""
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(path)) + "'"
+
+
+def requests(fix: bool) -> Step:
+    """The user's own folder for trace requests (and FbTrace's symbols): never made elevated."""
+    name = "the folder for trace requests"
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return Step(name=name, state="user", detail="LOCALAPPDATA is not set")
+    folder = Path(local) / "fb2k-trace"
+    if folder.is_dir():
+        return Step(name=name, state="ok")
+    if not fix:
+        return Step(name=name, state="missing", detail=f"{folder} (--fix)")
+    folder.mkdir()
+    return Step(name=name, state="fixed", detail=str(folder))
+
+
 def recorder(root: Path, sandbox: Path | None) -> Step:
     """The trace task installed, and its script and profile this repository's."""
-    command = f'pwsh -NoProfile -ExecutionPolicy Bypass -File "{root / "record" / "dev-setup.ps1"}"'
-    if sandbox is not None:
-        command += f' -Sandbox "{sandbox}"'
-    ask = f"the user runs this once, in an elevated PowerShell:\n    {command}"
+    if sandbox is not None and sandbox_step(sandbox).state == "ok":
+        shell = "pwsh" if shutil.which("pwsh") else "powershell"
+        ask = (
+            "the user runs this once, in an elevated PowerShell:\n"
+            f"    {shell} -NoProfile -ExecutionPolicy Bypass"
+            f" -File {literal(root / 'record' / 'dev-setup.ps1')} -Sandbox {literal(sandbox)}"
+        )
+    else:
+        ask = "first the component's sandbox (--sandbox, below); this then gives the command"
     query = subprocess.run(  # nosec B603 B607  # Windows' own schtasks, a fixed task name
         ["schtasks", "/query", "/tn", TASK], capture_output=True, check=False
     )
@@ -139,7 +168,7 @@ def steps(root: Path | None, fix: bool, sandbox: Path | None) -> list[Step]:
             ),
             sandbox_step(sandbox),
         ]
-    return [fbtrace(root, fix), recorder(root, sandbox), sandbox_step(sandbox)]
+    return [fbtrace(root, fix), requests(fix), recorder(root, sandbox), sandbox_step(sandbox)]
 
 
 def exit_code(done: Sequence[Step]) -> int:
@@ -159,7 +188,8 @@ def main() -> None:
     )
     parser.add_argument("--sandbox", type=Path, help="the sandbox's foobar2000.exe")
     arguments = parser.parse_args()
-    done = steps(checkout(), arguments.fix, arguments.sandbox)
+    sandbox = None if arguments.sandbox is None else arguments.sandbox.absolute()
+    done = steps(checkout(), arguments.fix, sandbox)
     for step in done:
         print(step.line)
     code = exit_code(done)

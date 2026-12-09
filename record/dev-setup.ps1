@@ -1,8 +1,8 @@
 # Once, as administrator: what the soak tools need that only an administrator can give.
-#   1. heap stack collection (UMDH) for a copy of the sandbox kept for it alone (fb2k-umdh),
-#      matched by its full path (umdh-enable.cmd): collecting stacks slows a process (the
-#      Intel encoder started in 10-22 s instead of 2.4, 2026-12-04), so the everyday sandbox
-#      (fb2k-helper) never does; a foobar2000 anywhere else is not touched
+#   1. heap stack collection (UMDH), where there is a copy of the sandbox kept for it alone (a
+#      fb2k-umdh folder beside the sandbox's, or -UmdhCopy), matched by its full path
+#      (umdh-enable.cmd): collecting stacks slows a process several times over, so the everyday
+#      sandbox never does; a foobar2000 anywhere else is not touched. No such copy: skipped
 #   2. %ProgramData%\fb2k-trace: only administrators and SYSTEM may write; the
 #      trace script and its settings in trace\; traces and results in trace\out\, which this
 #      user alone may read and delete
@@ -11,58 +11,83 @@
 #      demand only, runnable by this user without a prompt, stopped after 5 minutes
 #   4. the firewall: both copies' stream servers allowed on private networks only (so they
 #      never ask), and no rule left for a sandbox somewhere it no longer is
-# Nothing is installed over a link or junction. dev-undo.ps1 takes all of it away. Until 2026-12-09
-# the recorder was named after foo_out_chromecast (its task, %ProgramData% folder and firewall rule):
-# those are let go here, and the user's symbol cache moves to %LOCALAPPDATA%\fb2k-trace.
+# Again any time: it installs the same over itself. The task runs its script as SYSTEM, so that
+# script's folder is never one something else could write: made with its rights in one step, or,
+# when it is there already, used only if administrators or SYSTEM own it (anyone may make a folder in
+# %ProgramData%, and an owner can always change the rights back). Nothing is installed over a link
+# or junction, and nothing in the user's own profile is touched from here. dev-undo.ps1 takes all of
+# it away.
 #Requires -RunAsAdministrator
-param([string]$Sandbox = (Join-Path $env:LOCALAPPDATA 'foo_out_chromecast-dev\fb2k-helper\foobar2000.exe'),
-      [string]$UmdhCopy = (Join-Path $env:LOCALAPPDATA 'foo_out_chromecast-dev\fb2k-umdh\foobar2000.exe'))
+param([Parameter(Mandatory)][string]$Sandbox, [string]$UmdhCopy = '')
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+  # Started from PowerShell 7, Windows PowerShell inherits 7's module path and cannot load its own
+  # modules: use the machine's own path.
+  $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+}
 $base = Join-Path $env:ProgramData 'fb2k-trace'
 $root = Join-Path $base 'trace'
 $out = Join-Path $root 'out'
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-if (-not (Test-Path -LiteralPath $Sandbox)) { throw "No sandbox foobar2000 at $Sandbox" }
-if (-not (Test-Path -LiteralPath $UmdhCopy)) { throw "No copy for heap stacks at $UmdhCopy (a copy of the sandbox's folder)" }
-# 0. the recorder's old names (until 2026-12-09), let go; the user's own folder for requests and symbols
-Unregister-ScheduledTask -TaskName 'foo_out_chromecast trace' -Confirm:$false -ErrorAction SilentlyContinue
-$old = Join-Path $env:ProgramData 'foo_out_chromecast-dev'
-if ((Test-Path -LiteralPath $old) -and -not ((Get-Item -LiteralPath $old -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-  Remove-Item -LiteralPath $old -Recurse -Force
+$Sandbox = [IO.Path]::GetFullPath($Sandbox)
+if (-not (Test-Path -LiteralPath $Sandbox -PathType Leaf)) { throw "No sandbox foobar2000 at $Sandbox" }
+$folderName = Split-Path -Leaf (Split-Path -Parent $Sandbox)
+if ((Split-Path -Leaf $Sandbox) -ne 'foobar2000.exe' -or $folderName -notin @('fb2k-helper', 'fb2k-probe')) {
+  throw "Not a sandbox: $Sandbox (a foobar2000.exe in a folder named fb2k-helper or fb2k-probe)"
 }
-$userFolder = Join-Path $env:LOCALAPPDATA 'fb2k-trace'
-New-Item -ItemType Directory -Force -Path $userFolder | Out-Null
-$oldSymbols = Join-Path $env:LOCALAPPDATA 'foo_out_chromecast-dev\symbols'
-$symbols = Join-Path $userFolder 'symbols'
-if ((Test-Path -LiteralPath $oldSymbols) -and -not (Test-Path -LiteralPath $symbols)) {
-  Move-Item -LiteralPath $oldSymbols -Destination $symbols
+if (-not $UmdhCopy) {
+  $beside = Join-Path (Split-Path -Parent (Split-Path -Parent $Sandbox)) 'fb2k-umdh\foobar2000.exe'
+  if (Test-Path -LiteralPath $beside -PathType Leaf) { $UmdhCopy = $beside }
+} elseif (-not (Test-Path -LiteralPath $UmdhCopy -PathType Leaf)) {
+  throw "No copy for heap stacks at $UmdhCopy"
 }
 
-foreach ($folder in @($base, $root, $out)) {
-  if (Test-Path -LiteralPath $folder) {
-    if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-      throw "$folder is a link or junction: nothing installed"
-    }
-  } else {
-    New-Item -ItemType Directory -Path $folder | Out-Null
+# A folder with exactly these rights, owned by one of $owners: made with them at once (never a moment
+# with its parent's, which may let anyone add files), or the one there already if it is trusted.
+function Set-SecuredFolder([string]$path, [string]$sddl, [string[]]$owners = @('S-1-5-32-544', 'S-1-5-18')) {
+  $security = New-Object System.Security.AccessControl.DirectorySecurity
+  # (The owner and the access rules: writing audit rules too would need another privilege.)
+  $security.SetSecurityDescriptorSddlForm($sddl, 'Owner, Access')
+  if (-not (Test-Path -LiteralPath $path)) {
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { [void][IO.Directory]::CreateDirectory($path, $security) }
+    else { [void][IO.FileSystemAclExtensions]::CreateDirectory($security, $path) }
   }
+  # (Looked at after making it too: had something made it first, that one is what is here.)
+  $there = Get-Item -LiteralPath $path -Force
+  if (-not $there.PSIsContainer -or ($there.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "$path is a file, link or junction: nothing installed"
+  }
+  $owner = (Get-Acl -LiteralPath $path).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+  if ($owner -notin $owners) {
+    throw "$path is owned by $owner, not by administrators - something else made it. Nothing installed: look at it, delete it, and run this again."
+  }
+  if ($PSVersionTable.PSEdition -eq 'Desktop') { $there.SetAccessControl($security) }
+  else { [IO.FileSystemAclExtensions]::SetAccessControl($there, $security) }
 }
+
+# Administrators and SYSTEM write, users read and run; out\ this user only, to read and delete.
+$writers = '(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+Set-SecuredFolder $base "O:BAD:PAI$writers(A;OICI;0x1200a9;;;BU)"
+Set-SecuredFolder $root "O:BAD:PAI$writers(A;OICI;0x1200a9;;;BU)"
+Set-SecuredFolder $out "O:BAD:PAI$writers(A;OICI;0x1301a9;;;$user)"
 
 # 1. heap stacks for the copy kept for it only
-& cmd.exe /c "`"$PSScriptRoot\umdh-enable.cmd`" `"$UmdhCopy`""
-if ($LASTEXITCODE -ne 0) { throw 'umdh-enable.cmd failed' }
+if ($UmdhCopy) {
+  & cmd.exe /c "`"$PSScriptRoot\umdh-enable.cmd`" `"$UmdhCopy`""
+  if ($LASTEXITCODE -ne 0) { throw 'umdh-enable.cmd failed' }
+}
 
-# 2. the folders' rights: administrators and SYSTEM write; users read and run; out\ this user only
-& icacls.exe $base /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "icacls failed on $base" }
-& icacls.exe $out /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${user}:(OI)(CI)(RX,D)" | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "icacls failed on $out" }
+# 2. the task's script, profiles and settings: new files, with the folder's rights
+foreach ($name in @('trace-task.ps1', 'fb2k-trace.wprp', 'settings.txt')) {
+  $file = Join-Path $root $name
+  if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'trace-task.ps1') -Destination (Join-Path $root 'trace-task.ps1') -Force
 # The recording profiles (WPR, memory mode, bounded) beside it: the task never reads one from a
 # place users can write.
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fb2k-trace.wprp') -Destination (Join-Path $root 'fb2k-trace.wprp') -Force
-$request = Join-Path $userFolder 'trace-request.txt'
+$request = Join-Path $env:LOCALAPPDATA 'fb2k-trace\trace-request.txt'
 Set-Content -LiteralPath (Join-Path $root 'settings.txt') -Value @("request=$request", "sandbox=$Sandbox",
                                                                     "sandbox_umdh=$UmdhCopy", "out=$out")
 
@@ -107,13 +132,14 @@ Get-NetFirewallApplicationFilter |
   Where-Object { $_.Program -like '*\fb2k-helper\foobar2000.exe' -or $_.Program -like '*\fb2k-umdh\foobar2000.exe' -or
                  $_.Program -like '*\fb2k-probe\foobar2000.exe' } |
   Get-NetFirewallRule | Remove-NetFirewallRule
-foreach ($program in @($Sandbox, $UmdhCopy)) {
+foreach ($program in @($Sandbox, $UmdhCopy) | Where-Object { $_ }) {
   New-NetFirewallRule -DisplayName $rule -Direction Inbound -Program $program -Action Allow -Profile Private | Out-Null
 }
 
 "Installed:"
-"  heap stacks (UMDH) for $UmdhCopy only (from its next start); $Sandbox runs without"
+if ($UmdhCopy) { "  heap stacks (UMDH) for $UmdhCopy only (from its next start); $Sandbox runs without" }
+else { "  no heap stacks (no fb2k-umdh copy beside the sandbox: only the heap profile needs one)" }
 "  $root (administrators write; users read), $out (this user reads and deletes)"
-"  task \foobar2000\fb2k-trace (SYSTEM, on demand, 5 minutes at most); requests and symbols in $userFolder"
+"  task \foobar2000\fb2k-trace (SYSTEM, on demand, 5 minutes at most); it reads $request"
 "  firewall: '$rule' (private networks only); older sandbox rules removed"
 "Undo: dev-undo.cmd as administrator."
