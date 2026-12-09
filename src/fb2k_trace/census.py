@@ -5,7 +5,8 @@
 For each thread, over the window: its name (SetThreadDescription; else the module its code
 started in), context switches a second, CPU cycles a second (QueryThreadCycleTime: work done,
 whatever the clock speed) and CPU time. Threads are grouped by name with the numbers summed,
-ours (a prefix, foo_out_chromecast by default) apart from everything else. With --handles, the
+the component under scrutiny's (--ours: its threads' name prefix; none: nothing set
+apart) apart from everything else. With --handles, the
 process's handles counted by type at the start and the end (a growing type is a leak to find).
 
 Reads only: NtQuerySystemInformation (the system's process and handle lists), and each thread
@@ -281,7 +282,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--seconds", type=float, default=10.0)
-    parser.add_argument("--ours", default="foo_out_chromecast", help="name prefix of our threads")
+    parser.add_argument(
+        "--ours", default="", help="name prefix of the threads of the component under scrutiny"
+    )
     parser.add_argument("--handles", action="store_true")
     parser.add_argument("--json", help="also write the figures here")
     args = parser.parse_args()
@@ -346,8 +349,8 @@ def main() -> None:
         group["cpu_ms"] += (now.cpu_100ns - (old.cpu_100ns if old else 0)) / 10000.0 / seconds
         if cycles is not None:
             group["mcycles"] += (cycles - (old_cycles or 0)) / 1e6 / seconds
-    ours = {name: g for name, g in groups.items() if name.startswith(args.ours)}
-    rest = {name: g for name, g in groups.items() if not name.startswith(args.ours)}
+    ours = {name: g for name, g in groups.items() if args.ours and name.startswith(args.ours)}
+    rest = {name: g for name, g in groups.items() if name not in ours}
 
     def total(part: dict[str, dict[str, float]]) -> dict[str, float]:
         return {

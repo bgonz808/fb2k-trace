@@ -1,7 +1,7 @@
 # fb2k-trace
 
-Kernel-level tracing and analysis for foobar2000 components - ours (foo_out_chromecast and
-the other projects) and anyone's we need to understand (a third-party visualizer, two
+Kernel-level tracing and analysis for foobar2000 and whichever component is under scrutiny -
+ones being developed and anyone's we need to understand (a third-party visualizer, two
 versions of a plugin side by side, a behavior bisected across releases). Recording needs an
 administrator once; everything after runs as the user, with no prompt on the screen.
 
@@ -61,7 +61,7 @@ administrator once; everything after runs as the user, with no prompt on the scr
   - The Python tools (`src/fb2k_trace`, standard library only, typed) run in uv's environment:
     `uv sync` once, then `uv run <tool>`. Checks: `uv run ruff check`, `uv run mypy`,
     `uv run bandit -r src`, `uv run pytest`. Besides the census below, for any component under
-    scrutiny (a component's own tools import them; foo_out_chromecast's do):
+    scrutiny (a component's own tools import them):
     - `fb2k_trace.winreads` (`fb2k-winreads`): Windows read directly through ctypes - processes,
       their figures and handles, a card's memory, power - and `HiddenDesktop`, a desktop never
       shown, to run a sandbox player with nothing on the user's screen; `terminate` refuses any
@@ -123,3 +123,7 @@ something happens (a stutter seen by a component, or on request) - for rare bugs
 - No full text dumps and no copies of a trace: read it as a stream, keep only summaries.
 - Measure ours apart from everything else in the process: totals mix foobar2000's, Windows'
   and other components' work and vary from run to run.
+
+A component under scrutiny points here: its repository answers the skill's contract
+(`.claude/skills/fb2k-trace/SKILL.md`, section 0b) - its sandbox, its name, its runner, budgets,
+events and pitfalls. Nothing here names a component.

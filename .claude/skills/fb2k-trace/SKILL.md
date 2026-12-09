@@ -1,6 +1,6 @@
 ---
 name: fb2k-trace
-description: Audit a foobar2000 component (foo_out_chromecast first) for wasted work and stalls - wakes, context switches, cycles, page faults, allocations, memory and threads held, GPU time, the UI thread, start-up - with prompt-free ETW traces (FbTrace) and the no-trace census. Use to prove work is done efficiently and idle means idle, before a release, after any change to a hot path, and whenever something stutters, churns, leaks, holds on after stop, or makes the player sluggish - not only when it feels slow.
+description: Audit foobar2000 and whichever component is under scrutiny for wasted work and stalls - wakes, context switches, cycles, page faults, allocations, memory and threads held, GPU time, the UI thread, start-up - with prompt-free ETW traces (FbTrace) and the no-trace census. Use to prove work is done efficiently and idle means idle, before a release, after any change to a hot path, and whenever something stutters, churns, leaks, holds on after stop, or makes the player sluggish - not only when it feels slow.
 ---
 
 # fb2k-trace: work is done efficiently; idle means idle
@@ -25,17 +25,44 @@ about one component is here.
   readout (`fb2k-threads`), the fault watch (`fb2k-faults`), `symbols`, the census
   (`fb2k-census`), and `by_component` - each thread placed with its component, "ours" being the
   component named by `by_component.scrutinize(name, also)` (none named: foobar2000 alone).
-- **The component's own repository:** its scenarios only - what to play, which settings, its own
-  budgets. foo_out_chromecast's: `tools/soak/foc_perf.py` (with `perf_gate.py`, and the budgets
-  in `docs/measurements/perf-baseline.tsv`), which names itself under scrutiny and takes the rest
-  from here. A `tools/soak/...` path below means foo_out_chromecast's; another component brings
-  its own.
+- **The component under scrutiny:** what only it knows - the contract below (0b). Its repository
+  points to this skill and answers the contract; this skill names no component. "Ours" below
+  means the component under scrutiny.
+
+## 0b. The contract: what the component under scrutiny supplies
+
+Before auditing, find these in the component's repository (its developer docs or CLAUDE.md point
+here and answer them); ask the user for any that are missing:
+1. **Its sandbox:** the path of a portable foobar2000 (the installer's portable mode) with its own
+   profile, the stock components and this component only (`profile\user-components-x64\<name>\`),
+   in a folder **named `fb2k-helper`** - e.g. `%LOCALAPPDATA%\<component>-dev\fb2k-helper`. The
+   name matters: `winreads.terminate` and the fault watch refuse any foobar2000 outside a folder
+   named `fb2k-helper` (or `fb2k-probe`), so the user's own player is never reached.
+2. **Its name, for "ours":** `by_component.scrutinize("<name>", also)` (its threads, `<name>.dll`,
+   other modules that are its); `fb2k-census --ours <its threads' name prefix>` (no default:
+   nothing set apart); FbTrace's third argument, the folder holding the exact DLL that ran and its
+   PDB.
+3. **Its runner:** how to set up and play each scenario in the sandbox on a hidden desktop, and the
+   same with its DLL parked (moved out of `user-components-x64`) - foobar2000 alone, the baseline.
+4. **Its budgets:** per state and resource (section 2), written down where its runner gates them.
+5. **Its own events, if any:** its ETW provider. The recording profile (`record/fb2k-trace.wprp`)
+   enables only the providers listed there, and `FbTrace --resources` reads one component's own
+   Resources event; another component's provider is added there (a request naming providers is
+   still to come).
+6. **Its known pitfalls:** what its notes say is the trace's cost, the warm-up, the states that
+   differ.
+
+Once per PC (not per component): `uv sync` and `.\bootstrap.ps1` here (the pinned .NET SDK,
+FbTrace built and tested); and the user runs the recorder's setup once as administrator - never
+prompt for it yourself: `pwsh -NoProfile -ExecutionPolicy Bypass -File record\dev-setup.ps1
+-Sandbox <the sandbox's foobar2000.exe>` (the task \foobar2000\fb2k-trace, its folders, the
+sandbox's firewall rule). One task serves every component.
 
 ## 1. Where: the sandbox, never the user's player
 
-Audit a **sandbox foobar2000**: a portable copy with its own profile, only the stock components and
-ours - `%LOCALAPPDATA%\foo_out_chromecast-dev\fb2k-helper` (`fb2k-umdh` beside it has heap stacks on:
-never time the picture there).
+Audit a **sandbox foobar2000** (0b): a portable copy with its own profile, only the stock
+components and ours. A second copy kept for heap stacks (`fb2k-umdh` beside it) is never timed:
+collecting stacks slows everything it does.
 - **Attribution is clean:** no other plugins' threads, timers or memory to subtract.
 - **The user's player is untouched:** never clicked, messaged, attached to or configured. Their
   running foobar2000 is read-only: the census, thread readouts and ETW are passive and fine to run;
@@ -43,28 +70,27 @@ never time the picture there).
 - **No windows on their screen:** run the sandbox on a hidden desktop - this repository's
   `fb2k_trace.winreads`: `HiddenDesktop(name)` (the desktop lives while it is open; the
   player started on it holds it too), `.start(exe, arguments)` starts the player or hands it a
-  command line such as `/exit` or `"/command:Chromecast picture test"`. Its readers (`find`,
+  command line such as `/exit` or `"/command:<a menu command>"`. Its readers (`find`,
   `procstat`, `procfacts`, `handles`, all ctypes: ~3 ms a read, no process started) and
   `terminate(like)` - which refuses a pattern that names no folder, so it never reaches the
   user's own player.
-- **Baseline = foobar2000 alone:** the same run with our DLL parked (`foc_perf.py` does this). Work
+- **Baseline = foobar2000 alone:** the same run with our DLL parked (the component's runner). Work
   that appears only with ours - on any thread, in any process - is ours.
 - Known sandbox artifact: after `/stop` on a hidden desktop, foobar2000's own main thread spins
   (foo_ui_std's Direct2D drawing, with or without us). Its CPU there is not ours.
 
 ## 2. States and budgets
 
-Each state gets a budget per resource, written down (the component repo's
-`docs/measurements/perf-baseline.tsv`, checked by `python -I tools/soak/foc_perf.py gate`). Zero is a
-budget. States:
+Each state gets a budget per resource, written down where the component's runner checks it (0b).
+Zero is a budget. States:
 
 | State | What "idle means idle" or "efficient" means there |
 |---|---|
 | Start-up (to the main window answering) | foobar2000 alone vs with ours: image load, init, threads and memory made before anything plays |
-| Never played / stopped | our threads asleep; no periodic wakes; nothing held for a cast that isn't happening |
+| Never played / stopped | our threads asleep; no periodic wakes; nothing held for work that isn't happening |
 | Paused, primed, between tracks | waits on real events only; whatever is held has a reason and an expiry |
 | Playing, sound only | the sound's cost and nothing for a picture nobody asked for |
-| Casting, per visualizer kind | cycles, wakes and allocations per *new picture*; the UI thread never waits on us |
+| Working, per kind of work | cycles, wakes and allocations per unit of output (a picture, a page, a file); the UI thread never waits on us |
 | After stop (5, 30, 60 s) | threads gone, memory and GPU memory back to baseline, handles flat |
 | Start/stop/seek/skip loops | nothing accumulates (memory, handles, threads, GPU memory) |
 
@@ -76,7 +102,7 @@ blocks, private and working set, handles, GDI/USER objects, GPU memory, GPU engi
 1. **Live figures, no trace, no administrator.**
    - `uv run fb2k-census --pid N --seconds 10 --handles` (this repo): per thread wakes/s, cycles/s,
      CPU, ours apart; handles by type.
-   - The component's own `Resources` event / Resources page; `foc_perf.py audit|gate|threads`.
+   - The component's own figures, if it has them (its events, pages, runner).
    These say *which state and which thread* is over budget.
 2. **One trace, with the profile that answers that question** (section 4).
 3. **Attribute every item:** each wake, fault, allocation or held byte gets a cause - fixed, or
@@ -86,7 +112,7 @@ blocks, private and working set, handles, GDI/USER objects, GPU memory, GPU engi
 
 ## 4. Recording a trace (no prompt)
 
-The user ran `record\dev-setup.cmd` once as administrator (a scheduled task). If it is missing, say
+The user ran the recorder's setup once as administrator (0b; the task \foobar2000\fb2k-trace). If it is missing, say
 so and ask them to run it - never trigger a UAC prompt yourself.
 
 1. Write the request as data to `%LOCALAPPDATA%\fb2k-trace\trace-request.txt`:
@@ -94,7 +120,8 @@ so and ask them to run it - never trigger a UAC prompt yourself.
    `pid=` of a sandbox).
 2. `schtasks /run /tn "\foobar2000\fb2k-trace"`.
 3. Wait for `%ProgramData%\fb2k-trace\trace\out\latest.txt` to change: one line -
-   complete, size limit reached, events lost, refused (why) or failed.
+   complete, size limit reached, events lost, refused (why) or failed. Its seconds are the whole
+   run - WPR's stop and merge take most of a short one (5 s asked: "cpu 47 s") - not the recording.
 
 Limits held by the task: 1 GB a trace, disk and memory headroom to start, 2 minutes between traces,
 traces older than a day deleted - and **a new trace deletes every earlier one but the last**: at most
@@ -104,11 +131,9 @@ end lost four, 2026-12-07). **Delete each ETL once summarized**, by its literal 
 **Start-up, the whole of it:** ask for the trace first; start the program only once
 `%ProgramData%\fb2k-trace\trace\out\recording.txt` is newer than the request - the task
 writes it the moment the recorder runs (time, profile, seconds) and removes it when the run ends,
-however it ends. (A task installed before 2026-12-08 has no marker: the user reruns
-`record\dev-setup.cmd` as administrator once; until then, ~8 s and hope.) The task runs as SYSTEM:
-it never starts the player itself - the launcher does, on its hidden desktop, as the user. For the
-sandbox that launcher is the component repo's `python -I tools/soak/foc_perf.py trace-start [none]`
-(`none` parks ours: foobar2000 alone, the baseline) - it prints the `--startup` command to run.
+however it ends. The task runs as SYSTEM: it never starts the player itself - the component's
+runner does, on its hidden desktop, as the user, once the marker appears (and parked, for the
+baseline: foobar2000 alone); it then gives the `--startup` command to run.
 `FbTrace … --startup` reads it from the process's creation (section 5b); `--wakes` prints when
 the process started, and `--window` parts start-up from what follows. Compare against the same run
 with ours parked. A hang longer than the trace needs a trigger instead (the flight recorder).
@@ -117,9 +142,9 @@ with ours parked. A hang longer than the trace needs a trigger instead (the flig
 |---|---|---|
 | Why does a thread run? Needless switches? Idle not idle? UI stalls? | `cpu` | `FbTrace … --wakes` |
 | What does start-up cost, who spends it, a herd, when is the UI ready? | `cpu` (started before the program) | `FbTrace … --startup` |
-| CPU by thread from our own sampler, context switches | any (our provider is in every profile) | `FbTrace … --resources` |
+| CPU by thread from the component's own sampler, context switches | any (its provider in the profile: 0b) | `FbTrace … --resources` |
 | Who commits, frees and first-touches memory? Fault storms? | `faults` | `FbTrace x.etl <pid> <our folder>` |
-| What is still held after a cast stops? | `retained` (span cast, stop, after) | `FbTrace … --retained` |
+| What is still held after the work stops? | `retained` (span the work, its stop, after) | `FbTrace … --retained` |
 | Who has the GPU, who waits on whom? | `gpu` | `FbTrace … --gpu [--wait-ms N]` |
 | Heap allocations by stack | `heap` (sandbox pid) | WPA / the heap trace |
 
@@ -191,10 +216,9 @@ discovery), components loaded through `shared.dll!uLoadLibrary` 67; ours 14.
 - **Never trace while anything builds:** WPR's save waited ~200 s behind a three-architecture
   build - a 35 s trace became 239 s and 763 MB (2026-12-07). Ask what is running first.
 
-- **The observer:** foo_out_chromecast's Resources sampler is a thread-pool timer started by its
-  provider's enable callback - it runs only while a trace listens (every profile here enables it).
-  Its ~1 wake a second (a pool thread, so unnamed, waiting in `resource_sampler::take`) is the
-  trace's cost, not idle's. Idle with no trace: zero wakes of ours.
+- **The observer:** a component that samples itself when its ETW provider is enabled (an enable
+  callback starting a timer) wakes only while a trace listens: those wakes are the trace's cost,
+  not idle's. Check its notes (0b) before calling idle not idle.
 - **foobar2000's own idle is not zero:** in the sandbox, stopped, it wakes ~31 times a second -
   21 of them the stock UPnP output (`foo_out_upnp.dll!PP::waitForFD::waitPoll`, a `select` with a
   timeout) polling its sockets every ~110 ms, half of them empty. That is the baseline to
@@ -205,7 +229,7 @@ discovery), components loaded through `shared.dll!uLoadLibrary` 67; ours 14.
   shared.dll!uLoadLibrary`). Compare against foobar2000 alone before charging start-up to one.
 - **Other programs hold the window manager's locks:** on this machine `HDJSeriesCPL.exe` (the
   Hercules DJ control panel) and `procexp64.exe` ended short `WrResource` waits inside window
-  calls of every process traced - ours included (`GetGuiResources` in the Resources sampler).
+  calls of every process traced - ours included.
   Sub-millisecond so far; a long one would show in the window-calls list, ended by them.
 - **win32u's stubs have two names** (`NtUser...` and `ZwUser...` at one address); either comes
   back from the symbols. FbTrace normalizes them; anything matching stub names must too.
@@ -223,8 +247,8 @@ discovery), components loaded through `shared.dll!uLoadLibrary` 67; ours 14.
   write-combined memory; the address-space walk catches that kind.
 - **Timer resolution** quantizes waits (15.6 ms by default): a narrow wait spread at ~15.6 ms or
   ~1 ms may be the clock, not the code. Say which resolution was in force.
-- **Short tests mislead:** a 2160p visualizer fills for 60-70 s; report the climb and the settled
-  part apart.
+- **Short tests mislead:** caches and pools fill over the first minute of work; report the climb
+  and the settled part apart.
 - **Never wake the discrete GPU** to measure (it idles by design): Intel's adapter only, unless it is
   already awake.
 - **Never build during a measuring run.**
@@ -234,7 +258,7 @@ discovery), components loaded through `shared.dll!uLoadLibrary` 67; ours 14.
 | Modules | Source | Kept in | Never |
 |---|---|---|---|
 | Microsoft's (ntdll, kernelbase, user32, win32u, combase, d3d11, dxgi, the kernel...) | Microsoft's public server (`https://msdl.microsoft.com/download/symbols`): only Microsoft-made images the process's stacks pass through | `%LOCALAPPDATA%\fb2k-trace\symbols\symcache` (each PDB transcoded once, then deleted) | asked for any image that is not Microsoft's |
-| Ours (`foo_out_chromecast.dll`) | the PDB beside the **exact** DLL that ran (llvm-symbolizer); pass that folder to FbTrace | the build folder (e.g. `build\x64\src\component\Release`) | named from another build; sent anywhere |
+| Ours (the component's DLL, `<name>.dll`) | the PDB beside the **exact** DLL that ran (llvm-symbolizer); pass that folder to FbTrace | its build folder | named from another build; sent anywhere |
 | foobar2000's (`foobar2000.exe`, `shared.dll`, its bundled components) | [foobar2000.org/PDB](https://www.foobar2000.org/PDB/), a folder per version: `PDB-x64-<date>.7z`, `PDB-ARM64EC-<date>.7z`, the unlabeled one probably x86 (`Mac.7z` is macOS). Older versions on request from its developer (contacting them is the user's call) | `%LOCALAPPDATA%\fb2k-trace\symbols\foobar2000\<version>\<arch>\` | committed to this repo or passed on (no license is stated) |
 | Other plugins | none public: module+offset. A PDB an author shares privately is used like ours | local only | sent anywhere |
 
@@ -265,10 +289,9 @@ discovery), components loaded through `shared.dll!uLoadLibrary` 67; ours 14.
   other non-Microsoft image is excluded. The run says how many of each were named
   ("(names: N Microsoft images from Microsoft's server; M of foobar2000 2.26.3's images ...)").
 - The whole symbol folder stays under 2 GB (FbTrace trims it, oldest first).
-- **State (2026-12-07):** FbTrace names Microsoft's frames, foobar2000's (fetched versions) and
-  ours, in every mode. Release builds ship no PDB and none are archived yet, so a trace of a
-  *released* build cannot name our frames: keep each release's PDBs (x86, x64, ARM64EC) privately,
-  outside the package (planned in BuildRelease).
+- FbTrace names Microsoft's frames, foobar2000's (fetched versions) and ours, in every mode. A
+  *released* build's frames are named only with that release's own PDBs, kept privately outside
+  its package (x86, x64, ARM64EC).
 
 ## 8. Rules
 
@@ -285,13 +308,12 @@ One block per state:
 | Metric | Budget | Measured | vs last release | Attributed to |
 |---|---|---|---|---|
 
-Every number with its run conditions (build, power mode, visualizer, resolution, trace length), and
+Every number with its run conditions (build, power mode, the component's settings, trace length), and
 every over-budget item with its cause, or "unexplained" - never left blank.
 
-## Worked example (2026-12-07)
+## How a finding goes
 
-A visualizer stalled the cast at 2160p HEVC. `gpu` trace -> `FbTrace --gpu`: the encoder's context
-on the video engine was busy 78 % in ~130 ms packets. A bench with a fixed shader load reproduced
-it: Intel's HEVC *Better/Balanced* run on the shader cores and collapse under visualizer load
-(6.5 pictures/s at 40 % load); *Faster* is fixed-function and immune. Cause attributed, measured,
-then fixed - in that order.
+A stall is seen; the cascade picks the profile (a GPU stall: `gpu`, then `FbTrace --gpu`); the
+trace names who held what and for how long; a bench with that load held fixed reproduces it; the
+cause is written down with its numbers - and only then fixed, the fix measured against the same
+bench. Cause attributed, measured, then fixed, in that order.
