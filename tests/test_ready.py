@@ -32,7 +32,8 @@ def installed(program_data: Path, root: Path) -> None:
     folder = program_data / "fb2k-trace" / "trace"
     folder.mkdir(parents=True)
     (folder / "trace-task.ps1").write_bytes(b"line\n")
-    (folder / "fb2k-trace.wprp").write_bytes((root / "record" / "fb2k-trace.wprp").read_bytes())
+    for name in ("fb2k-trace.wprp", "dev-setup.ps1"):
+        (folder / name).write_bytes((root / "record" / name).read_bytes())
 
 
 @pytest.fixture
@@ -89,6 +90,11 @@ def test_the_recorder_is_the_users_to_install(
     task[0] = 0
     installed(tmp_path / "data", root)
     assert ready.recorder(root, None).state == "ok"
+    # Set up before setup left its copy (or by an older one): the user again.
+    mark = tmp_path / "data" / "fb2k-trace" / "trace" / "dev-setup.ps1"
+    mark.unlink()
+    step = ready.recorder(root, sandbox)
+    assert step.state == "user" and "dev-setup.ps1)" in step.detail
     (tmp_path / "data" / "fb2k-trace" / "trace" / "trace-task.ps1").write_text("other")
     step = ready.recorder(root, sandbox)
     assert step.state == "user"

@@ -66,11 +66,12 @@ function Set-SecuredFolder([string]$path, [string]$sddl, [string[]]$owners = @('
   else { [IO.FileSystemAclExtensions]::SetAccessControl($there, $security) }
 }
 
-# Administrators and SYSTEM write, users read and run; out\ this user only, to read and delete.
+# Administrators and SYSTEM write, users read and run; out\ this user only: to read, and to delete what
+# is in it (not the folder; and never WriteAttributes: it could make a link of it for SYSTEM to follow).
 $writers = '(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 Set-SecuredFolder $base "O:BAD:PAI$writers(A;OICI;0x1200a9;;;BU)"
 Set-SecuredFolder $root "O:BAD:PAI$writers(A;OICI;0x1200a9;;;BU)"
-Set-SecuredFolder $out "O:BAD:PAI$writers(A;OICI;0x1301a9;;;$user)"
+Set-SecuredFolder $out "O:BAD:PAI$writers(A;;0x1200a9;;;$user)(A;OICIIO;0x1300a9;;;$user)"
 
 # 1. heap stacks for the copy kept for it only
 if ($UmdhCopy) {
@@ -79,7 +80,7 @@ if ($UmdhCopy) {
 }
 
 # 2. the task's script, profiles and settings: new files, with the folder's rights
-foreach ($name in @('trace-task.ps1', 'fb2k-trace.wprp', 'settings.txt')) {
+foreach ($name in @('trace-task.ps1', 'fb2k-trace.wprp', 'settings.txt', 'dev-setup.ps1')) {
   $file = Join-Path $root $name
   if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
 }
@@ -87,6 +88,8 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'trace-task.ps1') -Destination (
 # The recording profiles (WPR, memory mode, bounded) beside it: the task never reads one from a
 # place users can write.
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fb2k-trace.wprp') -Destination (Join-Path $root 'fb2k-trace.wprp') -Force
+# (This script too, never run from there: fb2k-ready sees by it that a later one is to be run.)
+Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $root 'dev-setup.ps1') -Force
 $request = Join-Path $env:LOCALAPPDATA 'fb2k-trace\trace-request.txt'
 Set-Content -LiteralPath (Join-Path $root 'settings.txt') -Value @("request=$request", "sandbox=$Sandbox",
                                                                     "sandbox_umdh=$UmdhCopy", "out=$out")

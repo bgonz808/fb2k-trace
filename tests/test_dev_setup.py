@@ -1,6 +1,7 @@
 """dev-setup.ps1's folder for the script the task runs as SYSTEM: made with its rights at once, and
 never one that something else made. The function itself, run in both PowerShells, unelevated."""
 
+import re
 import shutil
 import subprocess  # nosec B404  # PowerShell on this repository's own scripts
 import sys
@@ -93,3 +94,29 @@ def test_the_elevated_script_names_no_component_and_leaves_the_profile_alone() -
     assert "foo_out_chromecast" not in text
     uses = [line for line in text.splitlines() if "$env:LOCALAPPDATA" in line]
     assert len(uses) == 1 and uses[0].startswith("$request = ")  # (only told to the task)
+
+
+def test_nobody_else_may_write_or_redirect_the_folders() -> None:
+    """Every right given to other than administrators and SYSTEM, against all that change anything.
+
+    WriteAttributes among them: alone it can make an empty folder a link, and the task, as SYSTEM,
+    would write wherever that leads (given by a wrong digit for an hour, 2026-12-09)."""
+    changing = {
+        "write or add files": 0x2,
+        "append or add folders": 0x4,
+        "write extended attributes": 0x10,
+        "delete children": 0x40,
+        "write attributes": 0x100,
+        "change rights": 0x40000,
+        "take ownership": 0x80000,
+        "generic": 0xF0000000,
+    }
+    text = (RECORD / "dev-setup.ps1").read_text(encoding="utf-8")
+    uses = [line for line in text.splitlines() if line.startswith("Set-SecuredFolder $")]
+    assert [line.split()[1] for line in uses] == ["$base", "$root", "$out"]
+    for line in uses:
+        granted = re.findall(r"\(A;[A-Z]*;(\w+);;;([^)]+)\)", line)
+        assert granted and all(right.startswith("0x") for right, _ in granted), line
+        for right, who in granted:
+            found = [name for name, bit in changing.items() if int(right, 16) & bit]
+            assert not found, f"{line.split()[1]}: {who} may {', '.join(found)}"

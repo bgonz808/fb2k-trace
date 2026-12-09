@@ -124,15 +124,20 @@ def recorder(root: Path, sandbox: Path | None) -> Step:
         ["schtasks", "/query", "/tn", TASK], capture_output=True, check=False
     )
     installed = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "fb2k-trace" / "trace"
-    files = ("trace-task.ps1", "fb2k-trace.wprp")
-    if query.returncode != 0 or any(not (installed / name).is_file() for name in files):
+    files = ("trace-task.ps1", "fb2k-trace.wprp", "dev-setup.ps1")
+    if query.returncode != 0 or not (installed / "trace-task.ps1").is_file():
         return Step(name=f"the recorder ({TASK})", state="user", detail=f"not installed: {ask}")
-    older = [name for name in files if not same_text(installed / name, root / "record" / name)]
+    older = [
+        name
+        for name in files
+        if not (installed / name).is_file()
+        or not same_text(installed / name, root / "record" / name)
+    ]
     if older:
         return Step(
             name=f"the recorder ({TASK})",
             state="user",
-            detail=f"installed from another version ({', '.join(older)}): {ask}",
+            detail=f"set up by another version ({', '.join(older)}): {ask}",
         )
     return Step(name=f"the recorder ({TASK})", state="ok")
 
