@@ -15,6 +15,18 @@ The two tenets (the user's words). Everything below serves them:
 This is an **audit**, not a symptom hunt: a regression nobody feels is still a regression. Run it on
 a schedule (before each release, after each change to a hot path), not only when something is felt.
 
+## 0. What comes from where
+
+Two repositories work together; this one does not hold everything the audit runs.
+- **This repository (fb2k-trace):** recording (`record/`: the task, its profile, dev-setup), and
+  the analysis (`analyze/FbTrace`, `fb2k-census`).
+- **The component repository (foo_out_chromecast), checked out beside this one:** the sandbox
+  and the component's own tools - `tools/soak/winreads.py` (the hidden desktop, the process
+  readers, `terminate`), `tools/soak/foc_perf.py` (with `thread_readout.py`, `fault_watch.py`,
+  `symbols.py` and `perf_gate.py` beside it), and the budgets in `docs/measurements/perf-baseline.tsv`.
+  Run those from that checkout (`python -I tools/soak/foc_perf.py ...`); a `tools/soak/...` path
+  below means that repository's, not this one's.
+
 ## 1. Where: the sandbox, never the user's player
 
 Audit a **sandbox foobar2000**: a portable copy with its own profile, only the stock components and
