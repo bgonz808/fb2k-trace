@@ -75,7 +75,7 @@ public class SymbolsTests
         if (exes.Count == 0) Assert.Skip("no foobar2000.exe on this machine");
         var exe = exes[0];
         var version = Regex.Match(FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? "", @"^\d+\.\d+(\.\d+)?").Value;
-        var folder = Path.Combine(local, "foo_out_chromecast-dev", "symbols", "foobar2000", version, "x64");
+        var folder = Path.Combine(local, "fb2k-trace", "symbols", "foobar2000", version, "x64");
         var pdb = Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "foobar2000.pdb", SearchOption.AllDirectories).FirstOrDefault() : null;
         if (pdb == null) Assert.Skip($"foobar2000 {version}'s PDBs not fetched (FbTrace --fb2k-symbols {version} x64)");
 

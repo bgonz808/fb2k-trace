@@ -16,7 +16,7 @@
 // - Microsoft's own images: from Microsoft's public symbol server - only those this process's
 //   stacks pass through, and only images made by Microsoft: never ours, foobar2000's or another
 //   plugin's (their names stay on this machine; excludedImages matches file names - tested). Each PDB is transcoded once into a compact symcache and the PDB is then deleted; the
-//   cache (%LOCALAPPDATA%\foo_out_chromecast-dev\symbols) is kept under 2 GB, oldest out first.
+//   cache (%LOCALAPPDATA%\fb2k-trace\symbols) is kept under 2 GB, oldest out first.
 // - ours: from the PDB beside each DLL in the folder (llvm-symbolizer).
 // - everything else (foobar2000, other plugins, drivers): module+offset.
 // First touches (pages Windows zeroes at a first access) are counted from the raw page-fault

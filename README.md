@@ -9,9 +9,9 @@ administrator once; everything after runs as the user, with no prompt on the scr
 
 - `record/` - what an administrator installs once (`dev-setup.cmd`, run as administrator;
   `dev-undo.cmd` takes it all away):
-  - the scheduled task "foo_out_chromecast trace" (`trace-task.ps1`, run as SYSTEM, on demand
+  - the scheduled task \foobar2000\fb2k-trace (`trace-task.ps1`, run as SYSTEM, on demand
     only, by this user without a prompt), installed into
-    `%ProgramData%\foo_out_chromecast-dev\trace\` (administrators and SYSTEM write; users read
+    `%ProgramData%\fb2k-trace\trace\` (administrators and SYSTEM write; users read
     and run; traces and results in `out\`, which this user alone reads and deletes);
   - heap stack collection (UMDH, gflags +ust) for one sandbox copy only, matched by its full
     path (`umdh-enable.cmd`); `heapflags.ps1` shows whether a process collects them;
@@ -27,7 +27,7 @@ administrator once; everything after runs as the user, with no prompt on the scr
     server - only those this process's stacks pass through, and never an image not made by
     Microsoft (ours and other plugins' names stay on this machine); each PDB transcoded once to
     a compact symcache and deleted, the cache under 2 GB in
-    `%LOCALAPPDATA%\foo_out_chromecast-dev\symbols`, its size reported every run. Ours: from the
+    `%LOCALAPPDATA%\fb2k-trace\symbols`, its size reported every run. Ours: from the
     PDB beside each DLL (llvm-symbolizer). foobar2000's: from the PDBs its developer publishes,
     fetched once per version (`FbTrace --fb2k-symbols <version> <x64|x86|arm64ec>`), each image
     let into the lookup only when a local PDB's identity matches the trace's (so it is never
@@ -92,8 +92,8 @@ administrator once; everything after runs as the user, with no prompt on the scr
 
 Write the request (data only: `profile` = cpu | faults | gpu | heap, `seconds` = 5-120,
 `pid` for heap - a sandbox's process only) to
-`%LOCALAPPDATA%\foo_out_chromecast-dev\trace-request.txt`, run
-`schtasks /run /tn "foo_out_chromecast trace"`, and wait for `out\latest.txt` to change: one line,
+`%LOCALAPPDATA%\fb2k-trace\trace-request.txt`, run
+`schtasks /run /tn "\foobar2000\fb2k-trace"`, and wait for `out\latest.txt` to change: one line,
 always - complete, size limit reached (the newest part kept), events lost, refused (why), or
 failed.
 

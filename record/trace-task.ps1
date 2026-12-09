@@ -1,4 +1,4 @@
-# One kernel-level trace, as the scheduled task "foo_out_chromecast trace" runs it (SYSTEM, on
+# One kernel-level trace, as the scheduled task \foobar2000\fb2k-trace runs it (SYSTEM, on
 # demand, never on the screen): the kind the request file asks, within fixed limits, and always a
 # result line. Installed by dev-setup.ps1 into an administrators-only folder; this copy in the
 # repository is its source.

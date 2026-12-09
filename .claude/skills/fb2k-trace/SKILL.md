@@ -89,11 +89,11 @@ blocks, private and working set, handles, GDI/USER objects, GPU memory, GPU engi
 The user ran `record\dev-setup.cmd` once as administrator (a scheduled task). If it is missing, say
 so and ask them to run it - never trigger a UAC prompt yourself.
 
-1. Write the request as data to `%LOCALAPPDATA%\foo_out_chromecast-dev\trace-request.txt`:
+1. Write the request as data to `%LOCALAPPDATA%\fb2k-trace\trace-request.txt`:
    `profile=cpu|faults|gpu|retained|heap`, `seconds=5..120` (`retained` up to 240; `heap` also
    `pid=` of a sandbox).
-2. `schtasks /run /tn "foo_out_chromecast trace"`.
-3. Wait for `%ProgramData%\foo_out_chromecast-dev\trace\out\latest.txt` to change: one line -
+2. `schtasks /run /tn "\foobar2000\fb2k-trace"`.
+3. Wait for `%ProgramData%\fb2k-trace\trace\out\latest.txt` to change: one line -
    complete, size limit reached, events lost, refused (why) or failed.
 
 Limits held by the task: 1 GB a trace, disk and memory headroom to start, 2 minutes between traces,
@@ -102,7 +102,7 @@ two exist at once, so read each trace before the request after next (a batch of 
 end lost four, 2026-12-07). **Delete each ETL once summarized**, by its literal path.
 
 **Start-up, the whole of it:** ask for the trace first; start the program only once
-`%ProgramData%\foo_out_chromecast-dev\trace\out\recording.txt` is newer than the request - the task
+`%ProgramData%\fb2k-trace\trace\out\recording.txt` is newer than the request - the task
 writes it the moment the recorder runs (time, profile, seconds) and removes it when the run ends,
 however it ends. (A task installed before 2026-12-08 has no marker: the user reruns
 `record\dev-setup.cmd` as administrator once; until then, ~8 s and hope.) The task runs as SYSTEM:
@@ -233,9 +233,9 @@ discovery), components loaded through `shared.dll!uLoadLibrary` 67; ours 14.
 
 | Modules | Source | Kept in | Never |
 |---|---|---|---|
-| Microsoft's (ntdll, kernelbase, user32, win32u, combase, d3d11, dxgi, the kernel...) | Microsoft's public server (`https://msdl.microsoft.com/download/symbols`): only Microsoft-made images the process's stacks pass through | `%LOCALAPPDATA%\foo_out_chromecast-dev\symbols\symcache` (each PDB transcoded once, then deleted) | asked for any image that is not Microsoft's |
+| Microsoft's (ntdll, kernelbase, user32, win32u, combase, d3d11, dxgi, the kernel...) | Microsoft's public server (`https://msdl.microsoft.com/download/symbols`): only Microsoft-made images the process's stacks pass through | `%LOCALAPPDATA%\fb2k-trace\symbols\symcache` (each PDB transcoded once, then deleted) | asked for any image that is not Microsoft's |
 | Ours (`foo_out_chromecast.dll`) | the PDB beside the **exact** DLL that ran (llvm-symbolizer); pass that folder to FbTrace | the build folder (e.g. `build\x64\src\component\Release`) | named from another build; sent anywhere |
-| foobar2000's (`foobar2000.exe`, `shared.dll`, its bundled components) | [foobar2000.org/PDB](https://www.foobar2000.org/PDB/), a folder per version: `PDB-x64-<date>.7z`, `PDB-ARM64EC-<date>.7z`, the unlabeled one probably x86 (`Mac.7z` is macOS). Older versions on request from its developer (contacting them is the user's call) | `%LOCALAPPDATA%\foo_out_chromecast-dev\symbols\foobar2000\<version>\<arch>\` | committed to this repo or passed on (no license is stated) |
+| foobar2000's (`foobar2000.exe`, `shared.dll`, its bundled components) | [foobar2000.org/PDB](https://www.foobar2000.org/PDB/), a folder per version: `PDB-x64-<date>.7z`, `PDB-ARM64EC-<date>.7z`, the unlabeled one probably x86 (`Mac.7z` is macOS). Older versions on request from its developer (contacting them is the user's call) | `%LOCALAPPDATA%\fb2k-trace\symbols\foobar2000\<version>\<arch>\` | committed to this repo or passed on (no license is stated) |
 | Other plugins | none public: module+offset. A PDB an author shares privately is used like ours | local only | sent anywhere |
 
 - **Match before use:** a PDB's identity (GUID and age) must equal the one the trace recorded for

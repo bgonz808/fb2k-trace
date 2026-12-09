@@ -6,7 +6,7 @@
 //   a local PDB's identity (GUID and age, read from the PDB file itself) equals the one the trace
 //   recorded for it - so it is found locally first and never falls through to Microsoft's server.
 // - ours: llvm-symbolizer and the PDB beside each DLL (Symbolizer.cs).
-// The cache (%LOCALAPPDATA%\foo_out_chromecast-dev\symbols) keeps transcoded symcaches and
+// The cache (%LOCALAPPDATA%\fb2k-trace\symbols) keeps transcoded symcaches and
 // foobar2000's PDBs, under 2 GB, oldest out first; downloaded Microsoft PDBs go once transcoded.
 using System.Text.RegularExpressions;
 using Microsoft.Windows.EventTracing;
@@ -16,7 +16,7 @@ using Microsoft.Windows.EventTracing.Symbols;
 static class Symbols
 {
     public static readonly string CacheRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "foo_out_chromecast-dev", "symbols");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "fb2k-trace", "symbols");
     static readonly string Downloads = Path.Combine(CacheRoot, "downloads");  // Microsoft's PDBs, until transcoded
     static readonly string SymCache = Path.Combine(CacheRoot, "symcache");
     static readonly string Foobar2000 = Path.Combine(CacheRoot, "foobar2000");  // <version>\<arch>\...
