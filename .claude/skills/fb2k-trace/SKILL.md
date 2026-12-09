@@ -1,6 +1,6 @@
 ---
 name: fb2k-trace
-description: Audit foobar2000 and whichever component is under scrutiny for wasted work and stalls - wakes, context switches, cycles, page faults, allocations, memory and threads held, GPU time, the UI thread, start-up - with prompt-free ETW traces (FbTrace) and the no-trace census. Use to prove work is done efficiently and idle means idle, before a release, after any change to a hot path, and whenever something stutters, churns, leaks, holds on after stop, or makes the player sluggish - not only when it feels slow.
+description: Audit foobar2000 and whichever component is under scrutiny for wasted work and stalls - wakes, context switches, cycles, page faults, allocations, memory and threads held, GPU time, the UI thread, start-up - with prompt-free ETW traces (FbTrace) and the no-trace census. Use in any session developing, profiling or debugging a foobar2000 (fb2k) component or plugin (foo_*.dll, the foobar2000 SDK): to prove work is done efficiently and idle means idle, before a release, after any change to a hot path, and whenever something stutters, churns, leaks, holds on after stop, or makes the player sluggish - not only when it feels slow.
 ---
 
 # fb2k-trace: work is done efficiently; idle means idle
@@ -15,7 +15,20 @@ The two tenets (the user's words). Everything below serves them:
 This is an **audit**, not a symptom hunt: a regression nobody feels is still a regression. Run it on
 a schedule (before each release, after each change to a hot path), not only when something is felt.
 
-## 0. What comes from where
+## 0. Ready? Run this first, every time
+
+`uv run fb2k-ready --fix --sandbox <the component's sandbox foobar2000.exe>` in this repository's
+checkout. It is idempotent: it changes nothing when everything is in place, does what is missing and
+needs no administrator (FbTrace built, or built again when its sources are newer), and names the rest:
+- **Ready (exit 0):** go on.
+- **The user is needed (exit 1):** show the user exactly what it printed and stop until it is done -
+  usually the recorder's setup, run once by them in an elevated PowerShell (again when a pull
+  changed the recorder: the installed copy is compared with this repository's). Never trigger an
+  administrator prompt yourself. For a missing sandbox: ask for its path (0b, item 1), or help them
+  make one.
+- **Exit 2** (without --fix): run it with --fix.
+
+## 0a. What comes from where
 
 fb2k-trace audits foobar2000 and whichever component is under scrutiny; everything that is not
 about one component is here.
@@ -52,11 +65,7 @@ here and answer them); ask the user for any that are missing:
 6. **Its known pitfalls:** what its notes say is the trace's cost, the warm-up, the states that
    differ.
 
-Once per PC (not per component): `uv sync` and `.\bootstrap.ps1` here (the pinned .NET SDK,
-FbTrace built and tested); and the user runs the recorder's setup once as administrator - never
-prompt for it yourself: `pwsh -NoProfile -ExecutionPolicy Bypass -File record\dev-setup.ps1
--Sandbox <the sandbox's foobar2000.exe>` (the task \foobar2000\fb2k-trace, its folders, the
-sandbox's firewall rule). One task serves every component.
+Once per PC, not per component: section 0 covers it (the recorder's task serves every component).
 
 ## 1. Where: the sandbox, never the user's player
 
